@@ -146,3 +146,21 @@ test('a peso price on a Mexican store page is confirmed and ranks before dearer 
  const ranked=rankOffers([{title:'Phone A',price:10398,currency:'MXN'},{title:'Phone B',price:4799,currency:'MXN'}],'Phone');
  assert.equal(ranked[0].price,4799);
 });
+
+test('real search 2026-12-27: a brandless lookalike never beats the searched headphones',()=>{
+ const {rankOffers,lacksQueryBrand,matchText}=require('../src/services/resultQuality');
+ const q='audifonos sony wh-1000xm5 originales';
+ const fake={title:'Audífonos In-Ear Wh-1000Xm5 alámbricos e inalámbricos ...',price:749,currency:'MXN',url:'https://www.liverpool.com.mx/tienda/pdp/aud%C3%ADfonos-in-ear-wh-1000xm5-al%C3%A1mbricos/1121502172'};
+ const coppel={title:'Audífonos Inalámbricos Sony Noise Cancelling WH- ...',price:4999,currency:'MXN',url:'https://www.coppel.com/pdp/audifonos-inalambricos-sony-noise-cancelling-wh-1000xm5-pm-2815643'};
+ const elektra={title:'Audífonos Sony wh-1000xm5 wireless',price:7089,currency:'MXN',url:'https://www.elektra.com.mx/p/1'};
+ assert.deepEqual(rankOffers([fake,elektra,coppel],q).map(x=>x.price),[4999,7089,749]);
+ assert.equal(lacksQueryBrand(matchText(fake),q),true); assert.equal(lacksQueryBrand(matchText(coppel),q),false);
+ for(const [title,query] of [['Consola PS5 Slim','playstation 5'],['iPhone15 128GB','apple iphone 15'],['Moto G84','motorola g84'],['Audífonos X','audifonos baratos'],['Galaxy S24','samsung s24']]) assert.equal(lacksQueryBrand(title,query),false,title);
+});
+test('a list price is not the selling price',()=>{
+ const {extractSnippetPrice}=require('../src/services/shoppingService');
+ assert.equal(extractSnippetPrice('Precio de lista: $7,499.00Precio de lista: $7,499.00$7,499.00. El Precio listado es el precio sugerido'),null);
+ assert.equal(extractSnippetPrice('$4,699.00 con un ahorro del 37%$4,699.00. Precio de lista: $7,499.00$7,499.00'),4699);
+ assert.equal(extractSnippetPrice('Precio original: $8,999. Ahora $4,999'),4999);
+ assert.equal(extractSnippetPrice('List Price: $399.99 $299.99'),299.99);
+});

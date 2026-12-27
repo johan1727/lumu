@@ -16,8 +16,11 @@ const SERPER_MAX_RETRIES = 1;
 const LOCAL_FAST_TIMEOUT = 4000;
 
 // "Ahorro $4,000" is what the shopper saves, never what the product costs.
+// Neither is a struck-through list price ("Precio de lista: $7,499.00$7,499.00").
 function withoutSavings(text) {
-    return String(text || '').replace(/\b(?:ahorr(?:o|a|as|e|ar[aá]s)|(?:you )?save|savings?)\b(?:\s+(?:de|of|hasta|up to))?\s*:?\s*(?:mxn|usd|us)?\s*\$?\s*\d[\d.,]*(?:\s*(?:pesos|mxn|usd))?/gi, ' ');
+    return String(text || '')
+        .replace(/(?<!\p{L})(?:precio (?:de lista|original)|list price)\s*:?\s*(?:mxn|usd|us)?\s*\$?\s*\d[\d.,]*\d(?:\$\s*\d[\d.,]*\d)?/giu, ' ')
+        .replace(/\b(?:ahorr(?:o|a|as|e|ar[aá]s)|(?:you )?save|savings?)\b(?:\s+(?:de|of|hasta|up to))?\s*:?\s*(?:mxn|usd|us)?\s*\$?\s*\d[\d.,]*(?:\s*(?:pesos|mxn|usd))?/gi, ' ');
 }
 
 function extractSnippetPrice(text) {
