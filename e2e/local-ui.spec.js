@@ -257,3 +257,20 @@ test('a tracked Google offer shows its alert button and real price history', asy
     await expect(page.locator('#history-modal-title')).toHaveText('Mis Búsquedas');
     await expect(page.locator('#history-list')).not.toContainText('6,199');
 });
+
+test('the lowest-price label stays on the searched product, not on a cheaper lookalike', async ({ page }) => {
+    const offer = (titulo, tienda, precio, score, extra = {}) => ({ titulo, tienda, precio, currency: 'MXN', countryCode: 'MX', _modelMatchScore: score,
+        resultSource: 'broad_web', canTrackPrice: false, urlOriginal: `https://www.${tienda.toLowerCase()}.com.mx/p/${precio}`, urlMonetizada: `https://www.${tienda.toLowerCase()}.com.mx/p/${precio}`, ...extra });
+    await page.route('**/api/buscar', route => route.fulfill({ json: {
+        tipo_respuesta: 'resultados', region: { country: 'MX', currency: 'MXN' }, intencion_detectada: { busqueda: 'sony wh-1000xm5' },
+        top_5_baratos: [offer('Audífonos Sony WH-1000XM5', 'Sanborns', 4799, 0.95), offer('Sony WH-1000XM5', 'Amazon', 10398, 0.95), offer('Audífonos In-Ear genéricos', 'Liverpool', 749, 0.2)]
+    } }));
+    await page.goto('/');
+    await page.getByRole('combobox', { name: '¿Qué producto buscas?' }).fill('sony wh-1000xm5');
+    await page.locator('#search-button').click();
+    const cards = page.locator('.product-card');
+    await expect(cards).toHaveCount(3);
+    await expect(cards.filter({ hasText: 'MENOR PRECIO LISTADO' })).toHaveCount(1);
+    await expect(cards.filter({ hasText: 'MENOR PRECIO LISTADO' })).toContainText('4,799');
+    await expect(page.locator('.product-card .btn-quick-alert')).toHaveCount(0);
+});

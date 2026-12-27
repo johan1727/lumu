@@ -7082,7 +7082,9 @@ async function initApp() {
 
             // Compare listed prices only within the same declared market and currency.
             const cheapestByMarket = new Map();
-            products.forEach(item => {
+            // A cheaper but different product must not carry the lowest-price label.
+            const priceCandidates = new Set(matchedProducts.length > 0 ? matchedProducts : products);
+            priceCandidates.forEach(item => {
                 const currency = String(item.currency || item.currencyCode || '').toUpperCase();
                 const country = String(item.countryCode || '').toUpperCase();
                 const amount = parseProductPriceValue(item.precio);
@@ -7133,7 +7135,7 @@ async function initApp() {
                 const productCurrency = String(product.currency || product.currencyCode || '').toUpperCase();
                 const productCountry = String(product.countryCode || '').toUpperCase();
                 const marketGroup = cheapestByMarket.get(`${productCountry}:${productCurrency}`);
-                const isBestPrice = /^[A-Z]{3}$/.test(productCurrency) && marketGroup?.count > 1 && precioNumerico > 0 && precioNumerico === marketGroup.min;
+                const isBestPrice = priceCandidates.has(product) && /^[A-Z]{3}$/.test(productCurrency) && marketGroup?.count > 1 && precioNumerico > 0 && precioNumerico === marketGroup.min;
                 const buyTimingBadgeHtml = (index === 0 && buyTimingPrediction) 
                     ? getBuyTimingBadgeHtml(buyTimingPrediction, isUS) 
                     : '';
@@ -7527,7 +7529,7 @@ async function initApp() {
                             <!-- Acciones secundarias en botones Outline abajo -->
                             ${(!isLocal && precioNumerico > 0 && /^[A-Z]{3}$/.test(String(product.currency || product.currencyCode || ''))) ? `
                             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full mt-1">
-                                ${product.isGoogleListing && !product.canTrackPrice ? '' : `<button class="btn-quick-alert flex-1 min-h-[42px] py-2 flex justify-center items-center gap-1.5 bg-white text-slate-600 hover:text-amber-600 hover:bg-amber-50 rounded-xl border border-slate-200 hover:border-amber-300 transition-all text-xs font-bold shadow-sm" title="${isUS ? 'Price alert' : 'Alerta de precio'}"
+                                ${product.canTrackPrice === false || (product.isGoogleListing && !product.canTrackPrice) ? '' : `<button class="btn-quick-alert flex-1 min-h-[42px] py-2 flex justify-center items-center gap-1.5 bg-white text-slate-600 hover:text-amber-600 hover:bg-amber-50 rounded-xl border border-slate-200 hover:border-amber-300 transition-all text-xs font-bold shadow-sm" title="${isUS ? 'Price alert' : 'Alerta de precio'}"
                                         data-alert-name="${sanitize(product.titulo)}"
                                         data-alert-price="${precioNumerico}"
                                         data-alert-currency="${sanitize(product.currency || product.currencyCode)}"
