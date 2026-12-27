@@ -75,7 +75,7 @@ const event = (type, object) => call(controller.handleWebhook, { body: { id: `ev
 const buy = (plan = 'personal_vip', country = 'MX') => call(controller.createCheckoutSession, { body: { plan, country } });
 const renew = (value) => call(controller.setSubscriptionRenewal, { body: { renew: value } });
 const sub = (id, plan = 'personal_vip', patch = {}) => (st.subs[id] = {
-    id, customer: 'cus_old', status: 'active', cancel_at_period_end: false, metadata: { plan, country: 'MX' },
+    id, created: Object.keys(st.subs).length + 1, customer: 'cus_old', status: 'active', cancel_at_period_end: false, metadata: { plan, country: 'MX' },
     items: { data: [{ current_period_end: 1800000000, price: { id: 'p', currency: 'mxn' } }] }, ...patch
 });
 // A subscription our table already knows about.
@@ -144,6 +144,29 @@ test('a late event for a plan that is ending does not stop the current one', asy
     sub('sub_old', 'personal_vip', { cancel_at_period_end: true });
     await paid('sub_old');
     assert.equal(st.subs.sub_new.cancel_at_period_end, false);
+});
+
+test('two purchase events in either order keep the same plan', async () => {
+    held('sub_1'); held('sub_2');
+    await Promise.all([paid('sub_2'), paid('sub_1')]);
+    assert.deepEqual([st.subs.sub_1.cancel_at_period_end, st.subs.sub_2.cancel_at_period_end], [true, false]);
+});
+
+test('an end date set in the Stripe dashboard counts as ending and can be undone', async () => {
+    held('sub_1', 'personal_vip', { cancel_at: 1790000000 });
+    const res = await call(controller.getSubscription, {});
+    assert.deepEqual([res.body.cancelAtPeriodEnd, res.body.currentPeriodEnd], [true, new Date(1790000000000).toISOString()]);
+    assert.equal((await renew(true)).body.cancelAtPeriodEnd, false);
+});
+
+test('opening the profile repairs a paid plan and leaves a gifted one alone', async () => {
+    Object.assign(profile(), { is_premium: true, plan: 'b2b' });
+    await call(controller.getSubscription, {});
+    assert.equal(profile().plan, 'b2b');
+    held('sub_1');
+    Object.assign(profile(), { is_premium: false, plan: 'free' });
+    await call(controller.getSubscription, {});
+    assert.equal(profile().plan, 'personal_vip');
 });
 
 test('changes to an old plan never remove or lower a plan that is paid', async () => {

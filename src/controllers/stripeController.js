@@ -3,7 +3,10 @@ const { claimVipReferralIfEnabled } = require('../services/bonusService');
 const supabase = require('../config/supabase');
 const { invalidate: invalidateProfile } = require('../utils/profileCache');
 
-const stripe = process.env.STRIPE_SECRET_KEY ? require('stripe')(process.env.STRIPE_SECRET_KEY) : null;
+// Stripe's default wait is longer than the time a serverless request may run.
+const stripe = process.env.STRIPE_SECRET_KEY
+    ? require('stripe')(process.env.STRIPE_SECRET_KEY, { timeout: 10000, maxNetworkRetries: 1 })
+    : null;
 
 // MX uses the live Stripe prices already configured for the product. US prices
 // are deliberately opt-in: never show or charge a Mexican peso price there.
@@ -158,7 +161,9 @@ const PAID_STATUSES = ['active', 'trialing'];
 // Best first: someone holding two plans keeps the larger one.
 const PLAN_RANK = ['b2b_annual', 'b2b', 'personal_vip_annual', 'personal_vip'];
 
-const isRenewing = (sub) => LIVE_STATUSES.includes(sub.status) && !sub.cancel_at_period_end;
+// The Stripe dashboard can also schedule the end for a date, without the flag.
+const isEnding = (sub) => Boolean(sub.cancel_at_period_end || sub.cancel_at);
+const isRenewing = (sub) => LIVE_STATUSES.includes(sub.status) && !isEnding(sub);
 
 function planOf(sub) {
     const priceId = sub.items?.data?.[0]?.price?.id || '';
@@ -219,7 +224,7 @@ function subscriptionColumns(sub) {
     const country = STRIPE_PRICE_PLAN_MAP[price?.id]?.country || normalizeCountryCode(sub.metadata?.country);
     return {
         status: sub.status === 'canceled' ? 'cancelled' : sub.status,
-        cancel_at_period_end: Boolean(sub.cancel_at_period_end),
+        cancel_at_period_end: isEnding(sub),
         plan,
         plan_code: plan,
         billing_country: country,
@@ -247,13 +252,15 @@ function invoiceSubscriptionId(invoice) {
     return typeof ref === 'string' ? ref : ref?.id || null;
 }
 
-// Two checkouts paid at almost the same time would renew forever. Keep the one
-// just bought and let the others run out; nobody loses time already paid.
-async function stopOtherRenewals(userId, keepId) {
-    for (const sub of await liveSubscriptions(userId)) {
-        if (sub.id === keepId || !isRenewing(sub)) continue;
+// Two checkouts paid at almost the same time would renew forever. Keep the newest
+// and let the others run out; nobody loses time already paid. The choice does not
+// depend on which event arrives first, so two events cannot stop each other's plan.
+async function keepOneRenewal(userId) {
+    const [keep, ...others] = (await liveSubscriptions(userId)).filter(isRenewing)
+        .sort((a, b) => b.created - a.created || (a.id < b.id ? 1 : -1));
+    for (const sub of others) {
         await stopRenewal(sub);
-        console.error(`[Stripe] REVISAR: ${userId} pagó ${keepId} mientras ${sub.id} seguía activa. Se detuvo la renovación de ${sub.id}; valora un reembolso.`);
+        console.error(`[Stripe] REVISAR: ${userId} pagó ${keep.id} mientras ${sub.id} seguía activa. Se detuvo la renovación de ${sub.id}; valora un reembolso.`);
     }
 }
 
@@ -304,13 +311,13 @@ async function customerFor(userId, email) {
 async function describeSubscription(sub) {
     if (!sub) return { active: false };
     // Newer Stripe API versions report the period on the subscription item.
-    const periodEnd = sub.current_period_end || sub.items?.data?.[0]?.current_period_end || null;
+    const periodEnd = sub.cancel_at || sub.current_period_end || sub.items?.data?.[0]?.current_period_end || null;
     const pastDue = sub.status === 'past_due';
     return {
         active: true,
         pastDue,
         payUrl: pastDue ? (await latestOpenInvoice(sub))?.hosted_invoice_url || null : null,
-        cancelAtPeriodEnd: Boolean(sub.cancel_at_period_end),
+        cancelAtPeriodEnd: isEnding(sub),
         currentPeriodEnd: periodEnd ? new Date(periodEnd * 1000).toISOString() : null
     };
 }
@@ -320,7 +327,11 @@ exports.getSubscription = async (req, res) => {
     if (!req.userId) return res.status(401).json({ error: 'Inicia sesión.' });
     try {
         res.setHeader('Cache-Control', 'private, no-store');
-        return res.json(await describeSubscription(mainSubscription(await liveSubscriptions(req.userId))));
+        const subs = await liveSubscriptions(req.userId);
+        // Opening the profile repairs the plan if two events crossed. Accounts
+        // without a subscription are left alone: some were given access by hand.
+        if (subs.length) await syncAccess(req.userId);
+        return res.json(await describeSubscription(mainSubscription(subs)));
     } catch (error) {
         console.error('[Stripe] Error leyendo suscripción:', error.message);
         return res.status(502).json({ error: 'No se pudo consultar tu suscripción.' });
@@ -338,7 +349,7 @@ exports.setSubscriptionRenewal = async (req, res) => {
         const main = mainSubscription(subs);
         if (!main) return res.status(404).json({ error: 'No tienes una suscripción activa.' });
         if (req.body.renew) {
-            if (!isRenewing(main)) await stripe.subscriptions.update(main.id, { cancel_at_period_end: false });
+            if (!isRenewing(main)) await stripe.subscriptions.update(main.id, main.cancel_at_period_end ? { cancel_at_period_end: false } : { cancel_at: '' });
         } else {
             // "Cancel" has to mean that nothing else will be charged.
             for (const sub of subs) if (isRenewing(sub) || sub.status === 'past_due') await stopRenewal(sub);
@@ -508,8 +519,7 @@ exports.handleWebhook = async (req, res) => {
                     break;
                 }
                 await syncAccess(userId);
-                // A late retry for a plan already ending must not stop the current one.
-                if (isRenewing(sub)) await stopOtherRenewals(userId, subscriptionId);
+                await keepOneRenewal(userId);
                 await claimVipReferralIfEnabled(supabase, userId);
                 await trackPurchaseEvent({ userId, session, plan });
                 break;

@@ -172,6 +172,8 @@ test('featured offers do not fabricate verification or translate paid shipping t
  await page.goto('/');
  await expect(page.locator('#flash-deals-grid')).toContainText('Envío calculado en tienda');
  await expect(page.locator('#flash-deals-grid')).not.toContainText('Oferta verificada');
+ // The page may load the offers twice; let it finish before drawing by hand.
+ await page.waitForLoadState('networkidle');
  await page.evaluate(()=>renderFlashDeals([{title:'Producto observado',source:'Tienda',price:100,currencyCode:'MXN'}]));
  await expect(page.locator('#flash-deals-grid')).toContainText('Confirma precio y stock en la tienda');
 });

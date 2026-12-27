@@ -2990,7 +2990,7 @@ exports.bulkSearch = async (req, res) => {
         }
         const profile = await profileCache.getProfile(supabase, userId, 'plan, is_premium');
         if (!profile || (profile.plan !== 'b2b' && profile.plan !== 'b2b_annual')) {
-            return res.status(402).json({ error: 'Esta función es exclusiva del Plan Revendedor VIP ($199 MXN/mes). Actualiza tu cuenta para acceder.', upgrade_required: true });
+            return res.status(402).json({ error: 'Esta función es exclusiva del plan Distribuidor B2B. Actualiza tu cuenta para acceder.', upgrade_required: true });
         }
 
         // --- Verificación de Límite Mensual B2B ---
