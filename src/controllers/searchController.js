@@ -1,3 +1,4 @@
+const alertPriceChecks = require('../services/alertPriceChecks');
 const { availabilityOf, hasFreshInStockEvidence, assessResult, rankOffers } = require('../services/resultQuality');
 const { sameMarket, canCompareOfferPrices } = require('../services/marketPricing');
 const { claimBonus } = require('../services/bonusService');
@@ -211,6 +212,14 @@ async function logSuccessfulSearchUsage({ userId = null, query = '', deepSearchE
     } catch (error) {
         console.error('[Search Usage] Error logging successful search:', error.message);
     }
+}
+
+// Alerts on a Google listing are offered only while the daily check that feeds them runs.
+async function withTracking(products, countryCode) {
+    const checksOn = alertPriceChecks.isEnabled();
+    return (await cacheService.attachPriceTrends(products, countryCode)).map(product => product.isGoogleListing
+        ? { ...product, canTrackPrice: checksOn && Boolean(product.currency) && cacheService.isListingKey(cacheService.normalizeProductUrl(product.urlOriginal, product.tienda)) }
+        : product);
 }
 
 async function createVipAutoAlert({ userId = null, product = null }) {
@@ -2269,7 +2278,7 @@ exports.searchProduct = async (req, res) => {
                         locale: regionCfg.locale,
                         label: regionCfg.regionLabel
                     },
-                    top_5_baratos: rankOffers(filteredCachedResults, shoppingBaseQuery || query, {conditionMode}).map(p => ({ ...p, titulo: cleanProductTitleForUI(p.titulo || p.title, llmAnalysis) })),
+                    top_5_baratos: (await withTracking(rankOffers(filteredCachedResults, shoppingBaseQuery || query, {conditionMode}), countryCode)).map(p => ({ ...p, titulo: cleanProductTitleForUI(p.titulo || p.title, llmAnalysis) })),
                     advertencia_uso: usageWarning,
                     vip_auto_alert: null
                 });
@@ -2825,7 +2834,7 @@ exports.searchProduct = async (req, res) => {
             }
         }
 
-        personalizedProducts = rankOffers(personalizedProducts, shoppingBaseQuery || query, {conditionMode});
+        personalizedProducts = await withTracking(rankOffers(personalizedProducts, shoppingBaseQuery || query, {conditionMode}), countryCode);
 
         return res.json({
             tipo_respuesta: 'resultados',

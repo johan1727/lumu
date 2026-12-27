@@ -1,7 +1,8 @@
 const crypto = require('crypto');
 const supabase = require('../config/supabase');
 const telegramController = require('./telegramController');
-const { isGoogleListingUrl } = require('../utils/affiliateManager');
+const { isGoogleListingUrl, googleListingKey } = require('../utils/affiliateManager');
+const alertPriceChecks = require('../services/alertPriceChecks');
 
 const MAX_ALERTS_PER_RUN = 200;
 const PRICE_WINDOW_HOURS = 48;
@@ -28,6 +29,8 @@ exports.checkAlerts = async (req, res) => {
             .from('price_alerts')
             .select('id, user_id, product_name, target_price, target_currency, country_code, product_url, store_name')
             .eq('triggered', false)
+            // Oldest check first, so a full list rotates instead of starving the tail.
+            .order('last_checked_at', { ascending: true, nullsFirst: true })
             .limit(MAX_ALERTS_PER_RUN);
 
         if (alertsErr) throw alertsErr;
@@ -42,6 +45,9 @@ exports.checkAlerts = async (req, res) => {
             .select('id, telegram_chat_id')
             .in('id', userIds);
         const chatByUser = new Map((profiles || []).map(p => [p.id, p.telegram_chat_id]));
+
+        const refreshed = await alertPriceChecks.refreshAlertPrices(alerts);
+        if (refreshed.searches > 0) summary.price_searches = refreshed.searches;
 
         const windowStart = new Date(Date.now() - PRICE_WINDOW_HOURS * 60 * 60 * 1000).toISOString();
         const nowIso = new Date().toISOString();
@@ -65,8 +71,9 @@ exports.checkAlerts = async (req, res) => {
                     .select('product_title, price, store_name, normalized_url, currency, country_code, price_source, price_confidence')
                     .gte('created_at', windowStart)
                     .gt('price', 0);
+                const isListing = isGoogleListingUrl(alert.product_url);
                 if (alert.product_url) {
-                    const normalizedUrl = normalizeProductUrl(alert.product_url);
+                    const normalizedUrl = isListing ? googleListingKey(alert.product_url, alert.store_name) : normalizeProductUrl(alert.product_url);
                     if (!normalizedUrl) {
                         await supabase.from('price_alerts')
                             .update({ last_checked_at: nowIso })
@@ -83,9 +90,14 @@ exports.checkAlerts = async (req, res) => {
                 }
                 if (alert.store_name) matchQuery = matchQuery.eq('store_name', alert.store_name);
                 matchQuery = matchQuery.eq('country_code', targetCountry).eq('currency', targetCurrency);
-                matchQuery = matchQuery.in('price_source', STRONG_PRICE_SOURCES).gte('price_confidence', 0.85);
+                // A listing alert follows the price Google shows for that store. Every
+                // other alert still needs a strong source.
+                const sources = isListing ? ['shopping_api'] : STRONG_PRICE_SOURCES;
+                const minConfidence = isListing ? 0.5 : 0.85;
+                matchQuery = matchQuery.in('price_source', sources).gte('price_confidence', minConfidence);
                 const { data: matches, error: matchErr } = await matchQuery
-                    .order('price', { ascending: true })
+                    // For a listing only its latest price counts; an older low may be gone.
+                    .order(isListing ? 'created_at' : 'price', { ascending: !isListing })
                     .limit(1);
 
                 if (matchErr) throw matchErr;
@@ -102,8 +114,8 @@ exports.checkAlerts = async (req, res) => {
                 const confidence = Number(best.price_confidence);
                 const hit = currencyCode === targetCurrency
                     && String(best.country_code || '').trim().toUpperCase() === targetCountry
-                    && STRONG_PRICE_SOURCES.includes(source)
-                    && Number.isFinite(confidence) && confidence >= 0.85
+                    && sources.includes(source)
+                    && Number.isFinite(confidence) && confidence >= minConfidence
                     && Number(best.price) <= Number(alert.target_price);
 
                 // Claim the alert atomically. A second cron run that read the same
@@ -131,7 +143,7 @@ exports.checkAlerts = async (req, res) => {
                                 target_price: alert.target_price,
                                 current_price: best.price,
                                 store_name: best.store_name,
-                                product_url: best.normalized_url,
+                                product_url: isListing ? alert.product_url : best.normalized_url,
                                 currency_code: currencyCode
                             });
                         } catch (sendErr) {
