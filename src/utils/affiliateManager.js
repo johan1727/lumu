@@ -18,6 +18,14 @@ function isGoogleHost(host) {
     return ['google.com', 'google.com.mx', 'google.co.uk', 'google.cl', 'google.com.co', 'google.com.ar', 'google.com.pe']
         .some(domain => onDomain(host, domain));
 }
+// Google Shopping's own offer page. It is not a merchant URL, so it is only ever
+// shown together with the store and price Google listed on that same page.
+function isGoogleListingUrl(value) {
+    const url = parseHttp(value);
+    return Boolean(url && url.protocol === 'https:' && isGoogleHost(url.hostname)
+        && ((url.pathname === '/search' && url.searchParams.get('ibp') === 'oshop')
+            || /^\/shopping\/product\/\d+/.test(url.pathname)));
+}
 function resolveDirectProductUrl(originalUrl) {
     let url = parseHttp(originalUrl);
     if (!url) return '';
@@ -53,4 +61,4 @@ function generateAffiliateLink(originalUrl) {
     // attribution. Import provider-issued links once the account/feed is approved.
     return resolved;
 }
-module.exports = { resolveDirectProductUrl, generateAffiliateLink };
+module.exports = { isGoogleListingUrl, resolveDirectProductUrl, generateAffiliateLink };

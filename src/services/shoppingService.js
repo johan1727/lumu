@@ -1,7 +1,7 @@
 const {merchantReference} = require('./merchantReference');
 const {fetchPrimarySearchRoutes} = require('./primarySearchRoutes');
 const { assessResult } = require('./resultQuality');
-const { parseShoppingPrice } = require('./priceParser');
+const { parseShoppingPrice, parseShoppingListingPrice, shoppingCurrency } = require('./priceParser');
 const axios = require('axios');
 const directScraper = require('./directScraper');
 const monitor = require('./scraperMonitor');
@@ -1137,7 +1137,7 @@ exports.searchGoogleShopping = async (query, radius, lat, lng, intentType, abort
             // Keep raw provider evidence here; final quality filtering rejects
             // opaque Google destinations. Organic results supply independent links.
             serperResults = rawShopping.map(item => {
-                const parsedPrice = parseShoppingPrice(item.price);
+                const parsedPrice = parseShoppingListingPrice(item.price);
                 const isGoogleRedirect = (item.link || '').includes('google.com/search');
                 const priceMeta = resolvePriceMetadata({
                     primaryPrice: parsedPrice,
@@ -1155,6 +1155,7 @@ exports.searchGoogleShopping = async (query, radius, lat, lng, intentType, abort
                     isGoogleRedirect,
                     snippet: item.snippet || '',
                     ...priceMeta,
+                    currency: shoppingCurrency(item.price, regionCfg.currency),
                     resultSource: 'shopping_api',
                     isDirectProductPage: true
                 };
@@ -1165,7 +1166,7 @@ exports.searchGoogleShopping = async (query, radius, lat, lng, intentType, abort
         altShoppingResponses.forEach((altRes) => {
             if (!altRes?.data?.shopping) return;
             const altMapped = altRes.data.shopping.map(item => {
-                const parsedPrice = parseShoppingPrice(item.price);
+                const parsedPrice = parseShoppingListingPrice(item.price);
                 const isGoogleRedirect = (item.link || '').includes('google.com/search');
                 const priceMeta = resolvePriceMetadata({
                     primaryPrice: parsedPrice,
@@ -1184,6 +1185,7 @@ exports.searchGoogleShopping = async (query, radius, lat, lng, intentType, abort
                     hasEphemeralRedirect: isGoogleRedirect,
                     snippet: item.snippet || '',
                     ...priceMeta,
+                    currency: shoppingCurrency(item.price, regionCfg.currency),
                     resultSource: 'shopping_api',
                     isDirectProductPage: true
                 };
@@ -1193,7 +1195,7 @@ exports.searchGoogleShopping = async (query, radius, lat, lng, intentType, abort
 
         if (amazonSpecificShoppingRes?.data?.shopping) {
             const amazonSpecificMapped = amazonSpecificShoppingRes.data.shopping.map(item => {
-                const parsedPrice = parseShoppingPrice(item.price);
+                const parsedPrice = parseShoppingListingPrice(item.price);
                 const isGoogleRedirect = (item.link || '').includes('google.com/search');
                 const priceMeta = resolvePriceMetadata({
                     primaryPrice: parsedPrice,
@@ -1212,6 +1214,7 @@ exports.searchGoogleShopping = async (query, radius, lat, lng, intentType, abort
                     snippet: item.snippet || '',
                     isAmazonSpecificBoost: true,
                     ...priceMeta,
+                    currency: shoppingCurrency(item.price, regionCfg.currency),
                     resultSource: 'amazon_specific_shopping',
                     isDirectProductPage: true
                 };

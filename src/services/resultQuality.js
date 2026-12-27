@@ -1,4 +1,4 @@
-const {resolveDirectProductUrl} = require('../utils/affiliateManager');
+const {isGoogleListingUrl, resolveDirectProductUrl} = require('../utils/affiliateManager');
 const normalize = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 function availabilityOf(result) {
     const status = Number(result.productHttpStatus);
@@ -23,6 +23,9 @@ function relevanceOf(result, query, conditionMode = 'all') {
     const accessories=/\b(funda|case|mica|protector|refaccion|repuesto|cargador|charger|cable|carcasa|adaptador|adapter)\b/;
     const device=/\b(iphone|galaxy|pixel|macbook|playstation|ps5|ps4|xbox|nintendo|laptop|celular|smartphone)\b/;
     if(device.test(q) && !accessories.test(q) && accessories.test(title.split(/\b(?:incluye|incluido|incluida|with|includes)\b/)[0])) return {score:0,reject:true,reason:'accessory_for_device'};
+    const audio=/\b(audifonos?|auriculares?|headphones?|earbuds|airpods|diadema)\b/;
+    if(audio.test(q) && !/\b(almohadillas?|repuestos?|funda|estuche|case|ear ?pads?|cushions?)\b/.test(q)
+        && /\b(almohadillas?|repuestos?|funda|estuche|case|ear ?pads?|cushions?)\b.*\b(para|for|compatibles?)\b/.test(title)) return {score:0,reject:true,reason:'accessory_for_device'};
     // Explicit model generations are hard constraints; budgets are not models.
     const models=[...q.matchAll(/\b(iphone|galaxy\s*s|pixel|playstation|ps|rtx|gopro)\s*(\d{1,4})\b/g)];
     for(const [,brand,model] of models){
@@ -47,12 +50,21 @@ function relevanceOf(result, query, conditionMode = 'all') {
     const score=terms.length ? terms.filter(t=>titleWords.has(t)).length/terms.length : .5;
     return {score,reject:false,reason:null};
 }
+// A Shopping row is one observation: this store, at this price, on this Google page.
+// Its price must never be moved to a different URL.
+function isGoogleListing(result) {
+    const store=String(result.source || result.tienda || '').trim(), price=Number(result.price ?? result.precio);
+    return ['shopping_api','amazon_specific_shopping'].includes(result.resultSource)
+        && isGoogleListingUrl(result.urlOriginal || result.url)
+        && Boolean(store) && store !== 'Tienda Desconocida' && Number.isFinite(price) && price > 0;
+}
 function assessResult(result, query, {conditionMode = 'all'} = {}) {
     const availability=availabilityOf(result), relevance=relevanceOf(result,query,conditionMode);
     const originalUrl=result.urlOriginal || result.url;
     const resolvedUrl=originalUrl ? resolveDirectProductUrl(originalUrl) : '';
-    const unresolved=Boolean(originalUrl && !resolvedUrl);
-    return {...result,...offerEvidence(result),...(resolvedUrl ? {url:resolvedUrl,urlOriginal:resolvedUrl}:{}),availabilityState:availability,relevanceScore:relevance.score,
+    const googleListing=!resolvedUrl && isGoogleListing(result);
+    const unresolved=Boolean(originalUrl && !resolvedUrl && !googleListing);
+    return {...result,...offerEvidence(result),...(resolvedUrl ? {url:resolvedUrl,urlOriginal:resolvedUrl}:{}),isGoogleListing:googleListing,availabilityState:availability,relevanceScore:relevance.score,
         qualityRejected:unresolved || relevance.reject || ['removed','out_of_stock','preorder','possibly_unavailable'].includes(availability),
         qualityReason:unresolved ? 'unresolved_merchant_url' : relevance.reason || availability};
 }
@@ -68,7 +80,7 @@ function offerEvidence(result) {
     return {
         totalCost: total, totalCostCurrency: total === null ? null : currency,
         availabilityEvidence: {state: availabilityOf(result), source: typeof result.availabilitySource === 'string' ? result.availabilitySource.slice(0,120) : null, observedAt: date},
-        comparisonExplanation: 'Orden por coincidencia y grupos de moneda/costo conocido; dentro de cada grupo comparable, menor total informado primero. Si falta, no se compara como cero.',
+        comparisonExplanation: 'Orden por coincidencia; entre resultados iguales, primero el menor total informado o, si falta, el menor precio listado en la misma moneda.',
         affiliateDisclosure: 'Algunos enlaces pueden generar una comisión para Lumu. La comisión no determina el orden.'
     };
 }
@@ -82,6 +94,9 @@ function compareOffers(a, b) {
     const currencyOrder = group(a).localeCompare(group(b));
     if (currencyOrder) return currencyOrder;
     if (a.totalCost !== null && b.totalCost !== null && Number.isFinite(a.totalCost) && Number.isFinite(b.totalCost) && a.totalCostCurrency === b.totalCostCurrency) return a.totalCost - b.totalCost || String(a.title || a.titulo || '').localeCompare(String(b.title || b.titulo || ''));
+    // Totals are unknown for both: listed prices still order offers in one currency.
+    const listed = item => Number(item.precio ?? item.price);
+    if (a.currency && a.currency === b.currency && listed(a) > 0 && listed(b) > 0 && listed(a) !== listed(b)) return listed(a) - listed(b);
     return String(a.title || a.titulo || '').localeCompare(String(b.title || b.titulo || ''));
 }
 function rankOffers(results, query, options = {}) {

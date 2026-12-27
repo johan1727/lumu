@@ -7487,6 +7487,7 @@ async function initApp() {
                         ${sanitize(normalizedTitle)}
                     </h3>
                     ${decisionCardHtml}
+                    ${product.isGoogleListing ? `<p class="text-xs font-bold text-slate-600 mt-2">${isUS ? 'Price seen on Google Shopping. The button opens that listing; confirm the final price at the store.' : 'Precio visto en Google Shopping. El botón abre esa ficha; confirma el precio final en la tienda.'}</p>` : ''}
                     ${product.isMerchantReference ? `<p class="text-sm font-bold text-slate-600">${isUS ? 'Product page — confirm price at the store' : 'Página del producto — confirma el precio en la tienda'}</p>` : shippingBadgeHtml}
                     ${localDetailHtml}
                     <p class="text-xs text-slate-500 mt-2">${sanitize(product.availabilityEvidence?.state === 'in_stock' ? (isUS ? 'Provider reports stock; confirm at checkout.' : 'La fuente reporta stock; confirma en la tienda.') : (isUS ? 'Availability not confirmed.' : 'Disponibilidad sin confirmar.'))}</p>
@@ -7509,14 +7510,14 @@ async function initApp() {
                         <div class="flex flex-col gap-2 mt-3 w-full">
                             <button class="btn-open-offer w-full bg-primary hover:bg-emerald-600 text-white text-sm font-bold py-3 rounded-xl shadow-lg shadow-emerald-500/20 hover:shadow-xl hover:shadow-emerald-500/25 transition-all transform active:scale-95 flex items-center justify-center gap-2 min-h-[44px]"
                                     data-target-url="${sanitize(preferredClickTarget)}">
-                                ${isLocal ? ((product.urlOriginal && product.urlOriginal.includes('maps')) ? (isUS ? 'View in Maps' : 'Ver en Maps') : (isUS ? 'Go to Store' : 'Ir a Tienda')) : (isUS ? 'View Offer' : 'Ver Oferta')}
+                                ${isLocal ? ((product.urlOriginal && product.urlOriginal.includes('maps')) ? (isUS ? 'View in Maps' : 'Ver en Maps') : (isUS ? 'Go to Store' : 'Ir a Tienda')) : product.isGoogleListing ? (isUS ? 'View on Google Shopping' : 'Ver en Google Shopping') : (isUS ? 'View Offer' : 'Ver Oferta')}
                                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M14 5l7 7m0 0l-7 7m7-7H3"/></svg>
                             </button>
                             
                             <!-- Acciones secundarias en botones Outline abajo -->
                             ${(!isLocal && precioNumerico > 0 && /^[A-Z]{3}$/.test(String(product.currency || product.currencyCode || ''))) ? `
                             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full mt-1">
-                                <button class="btn-quick-alert flex-1 min-h-[42px] py-2 flex justify-center items-center gap-1.5 bg-white text-slate-600 hover:text-amber-600 hover:bg-amber-50 rounded-xl border border-slate-200 hover:border-amber-300 transition-all text-xs font-bold shadow-sm" title="${isUS ? 'Price alert' : 'Alerta de precio'}"
+                                ${product.isGoogleListing ? '' : `<button class="btn-quick-alert flex-1 min-h-[42px] py-2 flex justify-center items-center gap-1.5 bg-white text-slate-600 hover:text-amber-600 hover:bg-amber-50 rounded-xl border border-slate-200 hover:border-amber-300 transition-all text-xs font-bold shadow-sm" title="${isUS ? 'Price alert' : 'Alerta de precio'}"
                                         data-alert-name="${sanitize(product.titulo)}"
                                         data-alert-price="${precioNumerico}"
                                         data-alert-currency="${sanitize(product.currency || product.currencyCode)}"
@@ -7525,17 +7526,17 @@ async function initApp() {
                                         data-alert-store="${sanitize(product.tienda)}">
                                     <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg>
                                     ${isUS ? 'Alert me' : 'Avisarme'}
-                                </button>
+                                </button>`}
                                 <button class="btn-margin-calc flex-1 min-h-[42px] py-2 flex justify-center items-center gap-1.5 bg-white text-slate-600 hover:text-blue-600 hover:bg-blue-50 rounded-xl border border-slate-200 hover:border-blue-300 transition-all text-xs font-bold shadow-sm" title="${isUS ? 'Dropshipping calculator' : 'Calculadora Dropshipping'}"
                                         data-cost-price="${precioNumerico}"
                                         data-product-name="${sanitize(product.titulo)}">
                                     <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
                                     <span>${isUS ? 'Margin' : 'Margen'}</span>
                                 </button>
-                                <button class="btn-view-history col-span-1 flex-1 min-h-[42px] py-2 flex justify-center items-center gap-1.5 ${hasPriceHistory ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border-emerald-200' : 'bg-slate-50 text-slate-500 border-slate-200'} rounded-xl border transition-all text-xs font-bold shadow-sm" title="${isUS ? 'Price history' : 'Historial de precio'}">
+                                ${product.isGoogleListing ? '' : `<button class="btn-view-history col-span-1 flex-1 min-h-[42px] py-2 flex justify-center items-center gap-1.5 ${hasPriceHistory ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border-emerald-200' : 'bg-slate-50 text-slate-500 border-slate-200'} rounded-xl border transition-all text-xs font-bold shadow-sm" title="${isUS ? 'Price history' : 'Historial de precio'}">
                                     <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M3 3v18h18M7 14l3-3 3 2 4-5"></path></svg>
                                     <span>${hasPriceHistory ? (isUS ? 'Price history' : 'Precio histórico') : (isUS ? 'Tracking price...' : 'Rastreando precio...')}</span>
-                                </button>
+                                </button>`}
                             </div>` : ''}
                             
                         </div>
@@ -7554,7 +7555,7 @@ async function initApp() {
 
                 // SEO Schema Markup (Phase 7) - Enhanced with AggregateOffer
                 const structuredCurrency = String(product.currency || product.currencyCode || '').toUpperCase();
-                if (!isLocal && precioNumerico > 0 && /^[A-Z]{3}$/.test(structuredCurrency)) {
+                if (!isLocal && !product.isGoogleListing && precioNumerico > 0 && /^[A-Z]{3}$/.test(structuredCurrency)) {
                     const schemaData = {
                         "@context": "https://schema.org/",
                         "@type": "Product",

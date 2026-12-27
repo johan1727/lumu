@@ -1,6 +1,7 @@
 const supabase = require('../config/supabase');
 const Redis = require('ioredis');
 const { parseShoppingPrice } = require('./priceParser');
+const { isGoogleListingUrl } = require('../utils/affiliateManager');
 const { getSupportedCountries } = require('./regionConfigService');
 
 // --- Configuración Redis Opcional ---
@@ -115,6 +116,8 @@ const generateCanonicalCacheKey = (canonicalKey, radius, lat, lng, countryCode =
 const normalizeProductUrl = (url) => {
     if (!url) return '';
     try {
+        // Every Google Shopping offer shares one path; it cannot identify a product.
+        if (isGoogleListingUrl(url)) return '';
         const parsed = new URL(String(url));
         return `${parsed.origin}${parsed.pathname}`.toLowerCase();
     } catch {

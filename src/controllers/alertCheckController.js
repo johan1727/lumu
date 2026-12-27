@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const supabase = require('../config/supabase');
 const telegramController = require('./telegramController');
+const { isGoogleListingUrl } = require('../utils/affiliateManager');
 
 const MAX_ALERTS_PER_RUN = 200;
 const PRICE_WINDOW_HOURS = 48;
@@ -173,6 +174,7 @@ function timingSafeMatch(a, b) {
 
 function normalizeProductUrl(value) {
     try {
+        if (isGoogleListingUrl(value)) return '';
         const parsed = new URL(String(value));
         return `${parsed.origin}${parsed.pathname}`.toLowerCase();
     } catch {
