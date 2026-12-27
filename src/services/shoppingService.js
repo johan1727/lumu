@@ -60,6 +60,29 @@ function extractSnippetPrice(text) {
     return parsed;
 }
 
+const WEB_SNIPPET_SOURCES = new Set(['web_search', 'official_web', 'ml_amazon_web', 'ml_priority_web', 'broad_web']);
+const NATIONAL_TLDS = { MX: 'mx', CL: 'cl', CO: 'co', AR: 'ar', PE: 'pe' };
+// These sell across borders, so a bare "$" does not say which currency they mean.
+const CROSS_BORDER_STORES = /(?:^|\.)(?:temu|aliexpress|shein|ebay|amazon|alibaba|wish)\.com$/;
+
+// A bare "$" on a national store's own page is that country's currency. Anything
+// less clear (another currency in the text, a foreign or unknown site) stays unknown.
+function snippetCurrency(text, url, countryCode = 'MX') {
+    const country = String(countryCode || 'MX').toUpperCase();
+    const { currency, storeMap = {} } = regionConfigService.getRegionConfig(country);
+    let host;
+    try { host = new URL(url).hostname.toLowerCase().replace(/^www\./, ''); } catch { return null; }
+    const national = NATIONAL_TLDS[country] && host.endsWith(`.${NATIONAL_TLDS[country]}`);
+    const localStore = Object.keys(storeMap).some(domain => host === domain || host.endsWith(`.${domain}`));
+    if (!national && !(localStore && (country === 'US' ? !/(?:^|\.)(?:temu|aliexpress|shein)\.com$/.test(host) : !CROSS_BORDER_STORES.test(host)))) return null;
+    const source = String(text || '').toUpperCase();
+    const codes = source.match(/\b(?:MXN|USD|CAD|EUR|GBP|CLP|COP|ARS|PEN|BRL)\b/g) || [];
+    if (codes.some(code => code !== currency) || /[€£]/.test(source)) return null;
+    if (currency !== 'USD' && /\bUS\s*\$|U\$S|\bD[OÓ]LARES\b/.test(source)) return null;
+    if (currency === 'PEN') return /S\/\.?\s*\d/.test(source) && !source.includes('$') ? currency : null;
+    return /\$\s*\d/.test(source) ? currency : null;
+}
+
 function extractAllSnippetPrices(text) {
     const source = withoutSavings(text);
     if (!source) return [];
@@ -1404,6 +1427,10 @@ exports.searchGoogleShopping = async (query, radius, lat, lng, intentType, abort
             console.log(`[Serper Broad Web] Rescató ${broadMapped.length} resultados amplios`);
         }
 
+        serperResults = serperResults.map(item => WEB_SNIPPET_SOURCES.has(item.resultSource) && !item.currency && item.price > 0
+            ? { ...item, currency: snippetCurrency(`${item.title} ${item.snippet}`, item.url, countryCode) }
+            : item);
+
         // Búsqueda local de productos (tiendas físicas) si hay ubicación
         if (lat && lng && radius !== 'global' && radius !== '999999' && shouldRunPlacesQuery(query, intentType)) {
             try {
@@ -1749,3 +1776,4 @@ exports.searchGoogleShopping = async (query, radius, lat, lng, intentType, abort
 };
 exports.resolvePriceMetadata = resolvePriceMetadata;
 exports.extractSnippetPrice = extractSnippetPrice;
+exports.snippetCurrency = snippetCurrency;

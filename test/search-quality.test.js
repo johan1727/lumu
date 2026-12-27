@@ -130,3 +130,19 @@ test('an advertised saving is never read as the price',()=>{
  assert.equal(extractSnippetPrice('Ahorra $500. Precio $1,500'),1500);
  assert.equal(extractSnippetPrice('Save $50 now $199.99'),199.99);
 });
+
+test('a peso price on a Mexican store page is confirmed and ranks before dearer listings',()=>{
+ const {snippetCurrency}=require('../src/services/shoppingService');
+ const {rankOffers}=require('../src/services/resultQuality');
+ assert.equal(snippetCurrency('Precio oferta $4799.00 M.N','https://www.sanborns.com.mx/producto/283141/x','MX'),'MXN');
+ assert.equal(snippetCurrency('Sony · $4,999','https://www.coppel.com/pdp/x','MX'),'MXN');
+ assert.equal(snippetCurrency('Now $199.99','https://www.bestbuy.com/site/x','US'),'USD');
+ for(const [text,url,country] of [
+  ['a $6200 MXN','https://www.tiktok.com/@x/video/1','MX'],['$199','https://www.aliexpress.com/item/1','MX'],
+  ['$199','https://www.temu.com/x','MX'],['US$199','https://www.sanborns.com.mx/x','MX'],['$199 USD','https://www.coppel.com/x','MX'],
+  ['$199','https://notcoppel.com/x','MX'],['$199','https://coppel.com.evil.io/x','MX'],['$199','https://www.amazon.com/x','MX'],
+  ['4999','https://www.coppel.com/x','MX'],['$199','not a url','MX'],['$199','https://www.temu.com/x','US']
+ ]) assert.equal(snippetCurrency(text,url,country),null,url+' '+text);
+ const ranked=rankOffers([{title:'Phone A',price:10398,currency:'MXN'},{title:'Phone B',price:4799,currency:'MXN'}],'Phone');
+ assert.equal(ranked[0].price,4799);
+});

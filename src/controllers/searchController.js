@@ -214,12 +214,16 @@ async function logSuccessfulSearchUsage({ userId = null, query = '', deepSearchE
     }
 }
 
+const WEB_SNIPPET_SOURCES = new Set(['web_search', 'official_web', 'ml_amazon_web', 'ml_priority_web', 'broad_web']);
 // Alerts on a Google listing are offered only while the daily check that feeds them runs.
 async function withTracking(products, countryCode) {
     const checksOn = alertPriceChecks.isEnabled();
     return (await cacheService.attachPriceTrends(products, countryCode)).map(product => product.isGoogleListing
         ? { ...product, canTrackPrice: checksOn && Boolean(product.currency) && cacheService.isListingKey(cacheService.normalizeProductUrl(product.urlOriginal, product.tienda)) }
-        : product);
+        : WEB_SNIPPET_SOURCES.has(product.resultSource) && !(Number(product.priceConfidence) >= 0.65)
+            // Search-result text is never saved as price history, so an alert on it could never fire.
+            ? { ...product, canTrackPrice: false }
+            : product);
 }
 
 async function createVipAutoAlert({ userId = null, product = null }) {
