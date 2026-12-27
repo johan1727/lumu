@@ -21,3 +21,10 @@ test('rejects empty, nonpositive, malformed and ranged provider prices', () => {
         assert.equal(parseShoppingPrice(value), null, String(value));
     }
 });
+
+test('Shopping prices: monthly plans are rejected and currency is never guessed',()=>{
+ const {parseShoppingListingPrice,shoppingCurrency}=require('../src/services/priceParser');
+ for(const plan of ['$599.00/mes','$27.77/mo','$599 al mes','$599.00 x 24','$99 now + $20/mo','$499 mensuales']) assert.equal(parseShoppingListingPrice(plan),null,plan);
+ assert.equal(parseShoppingListingPrice('$5,499.00'),5499);
+ for(const [text,market,expected] of [['$5,499.00','MXN','MXN'],['MX$5,499.00','MXN','MXN'],['US$299.00','MXN','USD'],['$299.00','USD','USD'],['€299','MXN',null],['CA$299','MXN',null],['S/ 299.00','PEN','PEN'],['$299','PEN',null],['$ 899.990','CLP','CLP'],[299,'MXN',null],['','MXN',null]]) assert.equal(shoppingCurrency(text,market),expected,String(text));
+});

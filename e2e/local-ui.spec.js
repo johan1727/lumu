@@ -202,3 +202,33 @@ test('English guides expose consistent metadata and working US CTA without overf
  }
  await page.screenshot({path:test.info().outputPath('english-guide.png'),fullPage:true});
 });
+
+test('Google Shopping offers show store and price, and say where the button goes', async ({ page }) => {
+    const listing = id => `https://www.google.com/search?ibp=oshop&q=sony&prds=productid:${id}&gl=mx`;
+    const offer = (titulo, tienda, precio, id) => ({ titulo, tienda, precio, currency: 'MXN', countryCode: 'MX', _modelMatchScore: 0.95,
+        resultSource: 'shopping_api', isGoogleListing: true, priceConfidence: 0.58, urlOriginal: listing(id), urlMonetizada: listing(id) });
+    await page.route('**/api/buscar', route => route.fulfill({ json: {
+        tipo_respuesta: 'resultados', region: { country: 'MX', currency: 'MXN' },
+        intencion_detectada: { busqueda: 'audífonos sony wh-1000xm5' },
+        top_5_baratos: [offer('Audífonos Sony WH-1000XM5 Negro', 'Coppel', 5499, 1), offer('Audífonos Sony WH-1000XM5 Plata', 'Liverpool', 6299, 2),
+            { titulo: 'Sony WH-1000XM5', tienda: 'Amazon MX', precio: 6499, currency: 'MXN', countryCode: 'MX', _modelMatchScore: 0.95, priceConfidence: 0.9,
+              urlOriginal: 'https://www.amazon.com.mx/dp/B0TEST0001', urlMonetizada: 'https://www.amazon.com.mx/dp/B0TEST0001' }]
+    } }));
+    await page.goto('/');
+    await page.getByRole('combobox', { name: '¿Qué producto buscas?' }).fill('audífonos sony wh-1000xm5');
+    await page.locator('#search-button').click();
+    const card = page.locator('.product-card').first();
+    await expect(card).toContainText('Coppel');
+    await expect(card).toContainText('5,499');
+    await expect(card).toContainText('Precio visto en Google Shopping');
+    const open = card.locator('.btn-open-offer');
+    await expect(open).toContainText('Ver en Google Shopping');
+    await expect(open).toHaveAttribute('data-target-url', listing(1));
+    // Alerts and history cannot follow a Google listing, so they are not offered.
+    await expect(card.locator('.btn-quick-alert, .btn-view-history, script[type="application/ld+json"]')).toHaveCount(0);
+    const direct = page.locator('.product-card').nth(2);
+    await expect(direct.locator('.btn-open-offer')).toContainText('Ver Oferta');
+    await expect(direct.locator('.btn-quick-alert')).toHaveCount(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (process.env.UI_SCREENSHOT_DIR) await card.screenshot({ path: `${process.env.UI_SCREENSHOT_DIR}/oferta-${test.info().project.name}.png` });
+});

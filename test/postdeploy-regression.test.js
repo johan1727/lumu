@@ -1,13 +1,15 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');const {createRequire}=require('node:module');
-test('production shopping pipeline retains observed organic pages when Shopping links are opaque',async()=>{
+test('production shopping pipeline shows Shopping offers with their price and keeps organic pages separate',async()=>{
  const file=path.resolve('src/services/shoppingService.js'),mod={exports:{}};const requests=[];
- const stubs={axios:async config=>{requests.push(config);return {status:200,data:config.url.endsWith('/shopping')?{shopping:[{title:'iPhone 15 128GB',price:10000,link:'https://www.google.com/search?ibp=oshop'}]}:require('./fixtures/serper-organic-reference.json')};},'./directScraper':new Proxy({},{get:()=>async()=>[]}),'./meliService':{searchMeli:async()=>[]},'./scraperMonitor':{wrap:fn=>fn()},'./localPriceExtractor':{}};
+ const stubs={axios:async config=>{requests.push(config);return {status:200,data:config.url.endsWith('/shopping')?{shopping:[{title:'iPhone 15 128GB',price:'$10,000.00',source:'Coppel',link:'https://www.google.com/search?ibp=oshop&prds=productid:1'},{title:'iPhone 15 128GB plan',price:'$599.00/mes',source:'Telcel',link:'https://www.google.com/search?ibp=oshop&prds=productid:2'}]}:require('./fixtures/serper-organic-reference.json')};},'./directScraper':new Proxy({},{get:()=>async()=>[]}),'./meliService':{searchMeli:async()=>[]},'./scraperMonitor':{wrap:fn=>fn()},'./localPriceExtractor':{}};
  vm.runInNewContext(fs.readFileSync(file,'utf8'),{exports:mod.exports,module:mod,require:n=>n in stubs?stubs[n]:createRequire(file)(n),process:{env:{NODE_ENV:'production',SERPER_API_KEY:'fixture-key'}},console:{log(){},warn(){},error(){}},URL,Buffer,setTimeout,clearTimeout,Date,AbortController});
  const rows=await mod.exports.searchGoogleShopping('iPhone 15 128GB','global',null,null,'producto',undefined,'new','MX',[],'smartphone',[],null,{queryType:'brand_model',webQuery:'iPhone 15 128GB -funda -usado -refurbished'});
  assert.ok(requests.some(x=>x.url.endsWith('/search')));
  assert.ok(rows.some(x=>x.url.includes('/dp/B0CHX41WDS')),JSON.stringify(rows));
- assert.ok(rows.every(x=>!x.url.includes('google.com')));
+ const listed=rows.filter(x=>x.url.includes('google.com'));
+ assert.equal(listed.length,1,'a monthly payment is never shown as a price');
+ assert.deepEqual([listed[0].source,listed[0].price,listed[0].currency,listed[0].isGoogleListing],['Coppel',10000,'MXN',true]);
  assert.ok(rows.filter(x=>x.isMerchantReference).every(x=>x.price===null));
 });
 test('provider circuit distinguishes credential denial from transient failures',()=>{

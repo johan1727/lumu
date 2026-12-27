@@ -51,9 +51,19 @@ test('cancelling one search does not cancel a coalesced caller',async()=>{
  const a=new AbortController(),b=new AbortController();const config={url:'https://google.serper.dev/shopping',data:'same'};
  const first=request({...config,signal:a.signal});const second=request({...config,signal:b.signal});a.abort();await assert.rejects(first,{code:'ERR_CANCELED'});finish();assert.deepEqual((await second).data,{shopping:[]});assert.equal(calls,1);
 });
-test('live reference: opaque Google Shopping URLs are not buyable merchant offers',()=>{
+test('live reference: Google Shopping rows keep their own store, price and Google page',()=>{
  const sample=require('./fixtures/google-shopping-reference.json');
- for(const item of sample){const result=assessResult(item,'iPhone 15 128GB');assert.equal(result.qualityRejected,true);assert.equal(result.qualityReason,'unresolved_merchant_url');}
+ for(const item of sample){
+  const result=assessResult(item,'iPhone 15 128GB');
+  assert.equal(result.qualityRejected,false,item.title);assert.equal(result.isGoogleListing,true);
+  assert.equal(result.url,item.url);assert.equal(result.price,item.price);assert.equal(result.source,item.source);
+  // Without its own store, its own price or the Shopping source, the page proves nothing.
+  for(const change of [{source:''},{source:'Tienda Desconocida'},{price:null},{resultSource:'direct_web'},{url:'https://www.google.com/search?q=iPhone+15'},{url:item.url.replace('https:','http:')},{url:item.url.replace('www.google.com','google.com.evil.example')+'#'}]){
+   const changed=assessResult({...item,...change},'iPhone 15 128GB');assert.equal(changed.isGoogleListing,false,JSON.stringify(change));
+  }
+ }
+ const cached=assessResult({titulo:'iPhone 15 128GB',precio:7749,tienda:'Amazon MX',resultSource:'shopping_api',urlOriginal:sample[0].url,urlMonetizada:sample[0].url},'iPhone 15 128GB');
+ assert.equal(cached.isGoogleListing,true);
  const direct=assessResult({title:'iPhone 15',url:'https://www.google.com/url?q=https%3A%2F%2Fwww.amazon.com.mx%2Fdp%2FB012345678'},'iPhone 15');assert.equal(direct.qualityRejected,false);assert.equal(new URL(direct.url).hostname,'www.amazon.com.mx');
 });
 test('capacity, variant and stated condition are explicit constraints',()=>{
@@ -92,4 +102,17 @@ test('exact model requires evidence in original title, not a normalized UI label
   {title:'Apple smartphone 128 GB',titulo:'iPhone 15 128GB',isMerchantReference:true}
  ],'iPhone 15 128GB',{conditionMode:'new'});
  assert.equal(rows.length,1);assert.match(rows[0].title,/Apple iPhone 15/);
+});
+
+test('spare parts for headphones do not pass as the headphones',()=>{
+ const q='audifonos sony wh-1000xm5';
+ assert.equal(assessResult({title:'SOULWIT Almohadillas de Repuesto para Sony WH-1000XM5'},q).qualityReason,'accessory_for_device');
+ for(const title of ['Audífonos Sony WH-1000XM5 con estuche','Audífonos inalámbricos Sony WH-1000XM5 para viaje']) assert.equal(assessResult({title},q).qualityRejected,false,title);
+ assert.equal(assessResult({title:'Almohadillas para Sony WH-1000XM5'},'almohadillas audifonos sony wh-1000xm5').qualityRejected,false);
+});
+test('equal matches with unknown totals order by listed price only inside one currency',()=>{
+ const {rankOffers}=require('../src/services/resultQuality');
+ const row=(title,price,currency)=>({title,price,currency});
+ assert.deepEqual(rankOffers([row('Phone A',300,'MXN'),row('Phone B',100,'MXN'),row('Phone C',200,'MXN')],'Phone').map(x=>x.price),[100,200,300]);
+ assert.deepEqual(rankOffers([row('Phone A',300,'MXN'),row('Phone B',100,'USD')],'Phone').map(x=>x.price),[300,100]);
 });

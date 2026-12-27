@@ -27,3 +27,7 @@ A real request returned zero offers while Shopping returned opaque Google destin
 Gemini/ML denials and quota responses enter a per-process cooldown (5 minutes for 401/403, 1 minute for 429), without credential switching. Gemini query-string keys move into headers, and raw provider error bodies are not logged. Existing log exposure requires legitimate account/key remediation; code does not lift a Google suspension.
 
 Historical flash-deal fallback was removed because its rows do not establish regional currency or current stock. Unsupported US Mercado Libre requests return empty rather than using Chile/Mexico; flash-deal cache keys include country/currency. UI no longer invents verification or free shipping.
+
+## 2026-12-27: Shopping prices are shown again
+
+Since September every Google Shopping row was discarded because its link is a Google page, and Google returns no other kind. A live search kept 3 of 37 offers, none with a price. A Shopping row is now shown with the store and price from that same row, says the price was seen on Google Shopping and opens that Google page. The earlier rule still holds: its price is never copied to another URL. Monthly plan amounts are dropped and currency is only set from Google's own price text. These rows do not feed price history or alerts, because they have no stable merchant page.
