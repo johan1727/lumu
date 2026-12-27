@@ -1,28 +1,61 @@
-// Money paths: price selection, double purchase and self-service cancellation.
+// Money paths, against a small in-memory Stripe and database: what is sold, who
+// has access, and that nobody is charged twice.
 const { test, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 
 process.env.STRIPE_SECRET_KEY = 'sk_test_unit';
+process.env.STRIPE_WEBHOOK_SECRET = 'whsec_unit';
 delete process.env.STRIPE_US_VIP_PRICE_ID;
 
-const state = { rows: [], subs: {}, price: null, checkouts: [], updates: [], lookups: [] };
+let db, st;
+const missing = () => Object.assign(new Error('gone'), { code: 'resource_missing' });
 const stripe = {
-    prices: { retrieve: async () => state.price },
-    checkout: { sessions: { create: async (args) => { state.checkouts.push(args); return { id: 'cs_1', url: 'https://checkout.stripe.com/x' }; } } },
+    prices: { retrieve: async () => { if (st.priceError) throw st.priceError; return st.price; } },
+    customers: {
+        retrieve: async (id) => { if (!st.customers[id]) throw missing(); return st.customers[id]; },
+        create: async (args, { idempotencyKey }) => {
+            const id = st.keys[idempotencyKey] ||= `cus_${Object.keys(st.keys).length + 1}`;
+            return st.customers[id] ||= { id, ...args };
+        }
+    },
+    checkout: { sessions: {
+        create: async (args) => { const s = { id: `cs_${st.sessions.length + 1}`, url: 'https://checkout.stripe.com/x', status: 'open', ...args }; st.sessions.push(s); return s; },
+        list: async ({ customer, status }) => ({ data: st.sessions.filter(s => s.customer === customer && s.status === status) }),
+        expire: async (id) => { st.sessions.find(s => s.id === id).status = 'expired'; }
+    } },
     subscriptions: {
-        retrieve: async (id) => { if (!state.subs[id]) throw Object.assign(new Error('gone'), { code: 'resource_missing' }); return state.subs[id]; },
-        update: async (id, patch) => { state.updates.push([id, patch]); return Object.assign(state.subs[id], patch); }
-    }
+        retrieve: async (id) => { if (st.down) throw new Error('stripe down'); if (!st.subs[id]) throw missing(); return st.subs[id]; },
+        list: async ({ customer }) => ({ data: Object.values(st.subs).filter(s => s.customer === customer && s.status !== 'canceled') }),
+        update: async (id, patch) => Object.assign(st.subs[id], patch),
+        cancel: async (id) => Object.assign(st.subs[id], { status: 'canceled' })
+    },
+    invoices: { retrieve: async (id) => st.invoices[id], voidInvoice: async (id) => Object.assign(st.invoices[id], { status: 'void' }) },
+    webhooks: { constructEvent: (body) => body }
 };
 const supabase = {
-    from() {
-        const q = { filters: {} };
+    from(table) {
+        const rows = db[table] ||= [];
+        let action = 'select', payload, single = false, max = Infinity;
+        const tests = [];
+        const run = () => {
+            if (db.fail === `${table}.${action}`) return { data: null, error: { message: 'db down', code: 'X' } };
+            if (action === 'insert' || action === 'upsert') {
+                const old = action === 'upsert' && rows.find(r => r.stripe_subscription_id === payload.stripe_subscription_id);
+                if (old) Object.assign(old, payload); else rows.unshift({ ...payload });
+                return { data: null, error: null };
+            }
+            const hit = rows.filter(r => tests.every(t => t(r))).slice(0, max);
+            if (action === 'update') hit.forEach(r => Object.assign(r, payload));
+            return { data: single ? hit[0] || null : hit, error: null };
+        };
         const api = {
-            select: () => api, update: () => api, order: () => api,
-            eq: (k, v) => { q.filters[k] = v; return api; }, in: () => api,
-            limit: async () => { state.lookups.push(q.filters.user_id); return { data: state.rows.filter(r => r.user_id === q.filters.user_id), error: null }; },
-            then: (ok) => ok({ data: null, error: null })
+            select: () => api, order: () => api, limit: (n) => { max = n; return api; }, maybeSingle: () => { single = true; return api; },
+            update: (v) => { action = 'update'; payload = v; return api; }, insert: (v) => { action = 'insert'; payload = v; return api; },
+            upsert: (v) => { action = 'upsert'; payload = v; return api; },
+            eq: (k, v) => { tests.push(r => r[k] === v); return api; }, ilike: (k, v) => { tests.push(r => String(r[k]).toLowerCase() === v); return api; },
+            not: (k, _op, list) => { tests.push(r => !list.includes(`"${r[k]}"`)); return api; },
+            then: (ok, no) => Promise.resolve().then(run).then(ok, no)
         };
         return api;
     }
@@ -33,82 +66,170 @@ mock(path.resolve(__dirname, '../src/config/supabase.js'), supabase);
 const controller = require('../src/controllers/stripeController');
 
 const call = async (handler, req) => {
-    const res = { code: 200, setHeader() {}, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } };
-    await handler({ userId: 'u1', body: {}, query: {}, protocol: 'https', get: () => 'lumu.test', ...req }, res);
+    const res = { code: 200, setHeader() {}, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; }, send() { return this; } };
+    await handler({ userId: 'u1', userEmail: 'a@b.co', headers: { 'stripe-signature': 's' }, body: {}, query: {}, protocol: 'https', get: () => 'lumu.test', ...req }, res);
     return res;
 };
-const sub = (id, patch = {}) => ({ id, status: 'active', cancel_at_period_end: false, items: { data: [{ current_period_end: 1800000000 }] }, ...patch });
+let n = 0;
+const event = (type, object) => call(controller.handleWebhook, { body: { id: `evt_${++n}`, type, data: { object } } });
+const buy = (plan = 'personal_vip', country = 'MX') => call(controller.createCheckoutSession, { body: { plan, country } });
+const renew = (value) => call(controller.setSubscriptionRenewal, { body: { renew: value } });
+const sub = (id, plan = 'personal_vip', patch = {}) => (st.subs[id] = {
+    id, customer: 'cus_old', status: 'active', cancel_at_period_end: false, metadata: { plan, country: 'MX' },
+    items: { data: [{ current_period_end: 1800000000, price: { id: 'p', currency: 'mxn' } }] }, ...patch
+});
+// A subscription our table already knows about.
+const held = (id, plan, patch) => { db.subscriptions.unshift({ user_id: 'u1', stripe_subscription_id: id, stripe_customer_id: 'cus_old', status: 'active' }); return sub(id, plan, patch); };
+const paid = (id) => event('checkout.session.completed', { id: `cs_${id}`, mode: 'subscription', client_reference_id: 'u1', subscription: id, customer: 'cus_old', amount_total: 3900, currency: 'mxn' });
+const profile = () => db.profiles[0];
 
-beforeEach(() => Object.assign(state, {
-    rows: [], subs: {}, checkouts: [], updates: [], lookups: [],
-    price: { active: true, currency: 'mxn', unit_amount: 3900, recurring: { interval: 'month', interval_count: 1 } }
-}));
-
-test('a new customer in Mexico reaches checkout', async () => {
-    const res = await call(controller.createCheckoutSession, { body: { plan: 'personal_vip', country: 'MX' } });
-    assert.equal(res.code, 200);
-    assert.equal(state.checkouts.length, 1);
+beforeEach(() => {
+    db = { profiles: [{ id: 'u1', email: 'a@b.co', is_premium: false, plan: 'free' }], subscriptions: [] };
+    st = { subs: {}, customers: { cus_old: { id: 'cus_old' } }, keys: {}, sessions: [], invoices: {}, price: { active: true, currency: 'mxn', unit_amount: 3900, recurring: { interval: 'month', interval_count: 1 } } };
 });
 
-test('US checkout stays closed without a USD price and never falls back to pesos', async () => {
-    const res = await call(controller.createCheckoutSession, { body: { plan: 'personal_vip', country: 'US' } });
-    assert.equal(res.code, 409);
-    assert.equal(state.checkouts.length, 0);
+test('US checkout stays closed without a USD price, and a wrong currency is refused', async () => {
+    assert.equal((await buy('personal_vip', 'US')).code, 409);
+    st.price.currency = 'usd';
+    assert.equal((await buy()).code, 409);
+    assert.equal(st.sessions.length, 0);
 });
 
-test('a price in the wrong currency is refused', async () => {
-    state.price.currency = 'usd';
-    const res = await call(controller.createCheckoutSession, { body: { plan: 'personal_vip', country: 'MX' } });
-    assert.equal(res.code, 409);
-    assert.equal(state.checkouts.length, 0);
+test('opening a second checkout closes the first one', async () => {
+    assert.equal((await buy()).code, 200);
+    assert.equal((await buy('b2b')).code, 200);
+    assert.deepEqual(st.sessions.map(s => s.status), ['expired', 'open']);
+    assert.equal(st.sessions[0].customer, st.sessions[1].customer);
 });
 
-test('someone who already pays cannot be charged twice', async () => {
-    state.rows = [{ user_id: 'u1', stripe_subscription_id: 'sub_1' }];
-    state.subs.sub_1 = sub('sub_1');
-    const res = await call(controller.createCheckoutSession, { body: { plan: 'b2b', country: 'MX' } });
-    assert.equal(res.code, 409);
-    assert.equal(state.checkouts.length, 0);
+test('someone who pays, or owes, cannot start another purchase', async () => {
+    held('sub_1');
+    assert.equal((await buy('b2b')).code, 409);
+    Object.assign(st.subs.sub_1, { status: 'past_due', cancel_at_period_end: true });
+    assert.equal((await buy('b2b')).code, 409);
+    assert.equal(st.sessions.length, 0);
+});
+
+test('a payment our table has not seen yet also blocks a second purchase', async () => {
+    held('sub_ended', 'personal_vip', { status: 'canceled' });
+    sub('sub_seconds_ago');
+    assert.equal((await buy()).code, 409);
 });
 
 test('someone whose plan is already ending can choose another', async () => {
-    state.rows = [{ user_id: 'u1', stripe_subscription_id: 'sub_1' }];
-    state.subs.sub_1 = sub('sub_1', { cancel_at_period_end: true });
-    const res = await call(controller.createCheckoutSession, { body: { plan: 'personal_vip', country: 'MX' } });
-    assert.equal(res.code, 200);
+    held('sub_1', 'personal_vip', { cancel_at_period_end: true });
+    assert.equal((await buy()).code, 200);
+});
+
+test('a payment gives access, and a retry of the event finishes the job once', async () => {
+    sub('sub_1', 'b2b');
+    db.fail = 'profiles.update';
+    assert.equal((await paid('sub_1')).code, 500);
+    db.fail = null;
+    assert.equal((await paid('sub_1')).code, 200);
+    assert.equal(db.subscriptions.length, 1);
+    assert.deepEqual([profile().is_premium, profile().plan], [true, 'b2b']);
+});
+
+test('two plans paid at once leave only the last one renewing', async () => {
+    held('sub_1');
+    sub('sub_2', 'personal_vip_annual');
+    await paid('sub_2');
+    assert.equal(st.subs.sub_1.cancel_at_period_end, true);
+    assert.equal(st.subs.sub_2.cancel_at_period_end, false);
+});
+
+test('a late event for a plan that is ending does not stop the current one', async () => {
+    held('sub_new');
+    sub('sub_old', 'personal_vip', { cancel_at_period_end: true });
+    await paid('sub_old');
+    assert.equal(st.subs.sub_new.cancel_at_period_end, false);
+});
+
+test('changes to an old plan never remove or lower a plan that is paid', async () => {
+    held('sub_new', 'b2b');
+    held('sub_old', 'personal_vip', { status: 'past_due', cancel_at_period_end: true });
+    await event('customer.subscription.updated', { id: 'sub_old' });
+    assert.equal(profile().plan, 'b2b');
+    st.subs.sub_old.status = 'canceled';
+    await event('customer.subscription.deleted', { id: 'sub_old' });
+    assert.equal(profile().plan, 'b2b');
+});
+
+test('access ends when the last plan ends, and an old event cannot bring it back', async () => {
+    held('sub_1', 'personal_vip', { status: 'canceled' });
+    Object.assign(profile(), { is_premium: true, plan: 'personal_vip' });
+    await event('customer.subscription.deleted', { id: 'sub_1' });
+    assert.deepEqual([profile().is_premium, profile().plan], [false, 'free']);
+    await event('customer.subscription.updated', { id: 'sub_1', status: 'active' });
+    await event('invoice.payment_succeeded', { subscription: 'sub_1' });
+    assert.equal(profile().is_premium, false);
+});
+
+test('a failed renewal pauses access and paying restores it, in both invoice formats', async () => {
+    held('sub_1', 'personal_vip', { status: 'past_due' });
+    Object.assign(profile(), { is_premium: true, plan: 'personal_vip' });
+    await event('invoice.payment_failed', { parent: { subscription_details: { subscription: 'sub_1' } } });
+    assert.equal(profile().is_premium, false);
+    st.subs.sub_1.status = 'active';
+    await event('invoice.payment_succeeded', { subscription: 'sub_1' });
+    assert.equal(profile().is_premium, true);
+});
+
+test('a database or Stripe failure never removes access; Stripe is asked to retry', async () => {
+    held('sub_1');
+    Object.assign(profile(), { is_premium: true, plan: 'personal_vip' });
+    db.fail = 'subscriptions.select';
+    assert.equal((await event('customer.subscription.updated', { id: 'sub_1' })).code, 500);
+    db.fail = null; st.down = true;
+    assert.equal((await event('customer.subscription.updated', { id: 'sub_1' })).code, 500);
+    assert.equal(profile().is_premium, true);
 });
 
 test('cancel keeps access until the period ends, and can be undone', async () => {
-    state.rows = [{ user_id: 'u1', stripe_subscription_id: 'sub_1' }];
-    state.subs.sub_1 = sub('sub_1');
-    let res = await call(controller.setSubscriptionRenewal, { body: { renew: false } });
-    assert.deepEqual(state.updates.at(-1), ['sub_1', { cancel_at_period_end: true }]);
+    held('sub_1');
+    let res = await renew(false);
+    assert.equal(st.subs.sub_1.cancel_at_period_end, true);
     assert.equal(res.body.cancelAtPeriodEnd, true);
     assert.equal(res.body.currentPeriodEnd, new Date(1800000000000).toISOString());
-    res = await call(controller.setSubscriptionRenewal, { body: { renew: true } });
-    assert.deepEqual(state.updates.at(-1), ['sub_1', { cancel_at_period_end: false }]);
+    assert.equal(profile().is_premium, true);
+    res = await renew(true);
     assert.equal(res.body.cancelAtPeriodEnd, false);
 });
 
-test('a request cannot name another person\'s subscription', async () => {
-    state.rows = [{ user_id: 'victim', stripe_subscription_id: 'sub_victim' }];
-    state.subs.sub_victim = sub('sub_victim');
-    const res = await call(controller.setSubscriptionRenewal, { body: { renew: false, subscription_id: 'sub_victim', userId: 'victim' } });
-    assert.equal(res.code, 404);
-    assert.equal(state.updates.length, 0);
-    assert.deepEqual(state.lookups, ['u1']);
+test('cancel stops every plan that would renew', async () => {
+    held('sub_1'); held('sub_2', 'b2b');
+    await renew(false);
+    assert.ok(Object.values(st.subs).every(s => s.cancel_at_period_end));
 });
 
-test('the renewing subscription is the one offered for cancellation', async () => {
-    state.rows = [{ user_id: 'u1', stripe_subscription_id: 'sub_old' }, { user_id: 'u1', stripe_subscription_id: 'sub_gone' }, { user_id: 'u1', stripe_subscription_id: 'sub_new' }];
-    state.subs.sub_old = sub('sub_old', { cancel_at_period_end: true });
-    state.subs.sub_new = sub('sub_new');
-    await call(controller.setSubscriptionRenewal, { body: { renew: false } });
-    assert.equal(state.updates[0][0], 'sub_new');
+test('an unpaid renewal shows where to pay, and canceling it drops the debt', async () => {
+    held('sub_1', 'personal_vip', { status: 'past_due', latest_invoice: 'in_1' });
+    st.invoices.in_1 = { id: 'in_1', status: 'open', hosted_invoice_url: 'https://invoice.stripe.com/i/1' };
+    const res = await call(controller.getSubscription, {});
+    assert.deepEqual([res.body.pastDue, res.body.payUrl], [true, 'https://invoice.stripe.com/i/1']);
+    assert.deepEqual((await renew(false)).body, { active: false });
+    assert.equal(st.invoices.in_1.status, 'void');
+    assert.equal((await buy()).code, 200);
+});
+
+test('a request cannot name another person\'s subscription', async () => {
+    held('sub_victim'); db.subscriptions[0].user_id = 'victim';
+    const res = await call(controller.setSubscriptionRenewal, { body: { renew: false, subscription_id: 'sub_victim', userId: 'victim' } });
+    assert.equal(res.code, 404);
+    assert.equal(st.subs.sub_victim.cancel_at_period_end, false);
 });
 
 test('signed-out visitors and malformed requests are refused', async () => {
     assert.equal((await call(controller.getSubscription, { userId: null })).code, 401);
     assert.equal((await call(controller.setSubscriptionRenewal, { body: {} })).code, 400);
     assert.deepEqual((await call(controller.getSubscription, {})).body, { active: false });
+});
+
+test('a passing Stripe failure is reported and not remembered as "no price"', async () => {
+    const list = () => call(controller.getPublicPlanPrices, { query: { country: 'MX' } });
+    st.priceError = new Error('timeout');
+    assert.equal((await list()).code, 503);
+    st.priceError = null;
+    assert.equal((await list()).body.plans.personal_vip.amount, 3900);
 });

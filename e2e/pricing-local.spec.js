@@ -79,3 +79,37 @@ test('a subscriber can cancel from the profile and undo it', async ({ page }) =>
     expect(sent).toEqual([false, true]);
     if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/perfil-${test.info().project.name}.png` });
 });
+
+test('a failed payment offers to pay, and a failed load offers to try again', async ({ page }) => {
+    await page.addInitScript(() => { localStorage.setItem('lumu_region_override', 'MX'); localStorage.setItem('lumu_onboarding_v3', 'done'); localStorage.setItem('lumu_cookies', 'rejected'); });
+    let down = true;
+    await page.route('**/*', async route => {
+        const url = new URL(route.request().url());
+        if (url.hostname !== '127.0.0.1') return route.abort();
+        if (url.pathname === '/api/config') return route.fulfill({ json: { detectedCountry: 'MX', supabaseUrl: '', supabaseAnonKey: '' } });
+        if (url.pathname === '/api/stripe/plan-prices') return route.fulfill({ status: 503, json: { plans: {} } });
+        if (url.pathname === '/api/stripe/subscription') return down
+            ? route.fulfill({ status: 502, json: {} })
+            : route.fulfill({ json: { active: true, pastDue: true, payUrl: 'https://invoice.stripe.com/i/1', cancelAtPeriodEnd: false } });
+        if (url.pathname.startsWith('/api/')) return route.fulfill({ json: { deals: [], products: [], coupons: [], suggestions: [] } });
+        return route.continue();
+    });
+    await page.goto('/');
+    await page.waitForFunction(() => typeof window.openProfileModal === 'function');
+    // With no price from Stripe the home page must not state one.
+    await expect(page.locator('#pricing-title')).not.toContainText('$');
+    await page.evaluate(() => {
+        const q = { select: () => q, eq: () => q, single: async () => ({ data: { is_premium: false, plan: 'free' } }), maybeSingle: async () => ({ data: null }) };
+        window.supabaseClient = { from: () => q, auth: { getSession: async () => ({ data: { session: { access_token: 't' } } }) } };
+        window.openProfileModal({ id: 'u1', email: 'prueba@example.com' });
+    });
+    await expect(page.locator('#btn-subscription')).toHaveText('Reintentar');
+    await expect(page.locator('#subscription-pay')).toBeHidden();
+    down = false;
+    await page.locator('#btn-subscription').click();
+    await expect(page.locator('#subscription-text')).toContainText('Tu último pago falló');
+    await expect(page.locator('#subscription-pay')).toHaveAttribute('href', 'https://invoice.stripe.com/i/1');
+    await expect(page.locator('#subscription-pay')).toBeVisible();
+    await expect(page.locator('#btn-subscription')).toHaveText('Cancelar suscripción');
+    if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/pago-${test.info().project.name}.png` });
+});

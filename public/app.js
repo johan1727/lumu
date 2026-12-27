@@ -530,14 +530,14 @@ const REGION_UI_COPY = {
             searchesLeft: 'Búsquedas restantes: {count}',
             upgradeTitle: '¡Sube de Nivel AHORA!',
             upgradeCopy: 'Hazte VIP y accede a más capacidad de búsqueda, sin anuncios y con mejores herramientas.',
-            upgradeButton: 'Comprar Acceso VIP ($39)',
+            upgradeButton: 'Ver plan VIP',
             historyTitle: 'Historial de Búsquedas',
             historySubtitle: 'Revisa tus compras pasadas',
             logout: 'Cerrar Sesión Segura'
         },
         pricing: {
             badge: 'Más valor por menos',
-            titleHtml: 'VIP por <span class="text-emerald-600">$39/mes</span> — 4× más búsquedas, sin anuncios',
+            titleHtml: 'VIP: 4× más búsquedas, sin anuncios',
             copyHtml: 'Alertas de precio · Historial de precios · Cancela cuando quieras',
             chipAds: 'Sin anuncios',
             chipAlerts: 'Alertas de precio',
@@ -767,14 +767,14 @@ const REGION_UI_COPY = {
             searchesLeft: 'Searches left: {count}',
             upgradeTitle: 'Upgrade NOW!',
             upgradeCopy: 'Go VIP and unlock more search capacity, no ads, and better tools.',
-            upgradeButton: 'Buy VIP Access ($39)',
+            upgradeButton: 'See the VIP plan',
             historyTitle: 'Search History',
             historySubtitle: 'Review your past searches',
             logout: 'Secure Sign Out'
         },
         pricing: {
             badge: 'More value for less',
-            titleHtml: 'VIP for <span class="text-emerald-600">$39/month</span> — 4× more searches, ad-free',
+            titleHtml: 'VIP: 4× more searches, ad-free',
             copyHtml: 'Price alerts · Price history · Cancel anytime',
             chipAds: 'No ads',
             chipAlerts: 'Price alerts',
@@ -1460,8 +1460,7 @@ function getRegionUICopy() {
     return REGION_UI_COPY[currentRegion] || REGION_UI_COPY.MX;
 }
 
-// Precios VIP reales por región — deben coincidir con plan_prices (Supabase)
-// y con la tabla PRICING de precios.html. El "$39" estático solo aplica a MX.
+// Precios VIP por región, solo desde Stripe. Sin respuesta no se muestra un monto.
 function getVipPriceLabels(regionCode = currentRegion) {
     const region = String(regionCode || '').toUpperCase();
     const expectedCountry = region === 'US' ? 'US' : 'MX';
@@ -1475,7 +1474,7 @@ function getVipPriceLabels(regionCode = currentRegion) {
     const monthly = format(catalog?.personal_vip);
     const annual = format(catalog?.personal_vip_annual);
     if (region === 'US') return { monthly: monthly || 'See plans', annual: annual || 'Not available' };
-    return { monthly: monthly || '$39 MXN', annual: annual || '$399 MXN' };
+    return { monthly: monthly || 'Ver planes', annual: annual || 'No disponible' };
 }
 
 async function loadStripePlanPrices(country = currentRegion) {
@@ -2151,6 +2150,7 @@ function applyRegionalCopy() {
             ? (currentRegion === 'US' && vipMonthly === 'See plans'
                 ? 'Compare products for free. US subscription pricing will appear here when available.'
                 : `From <strong class="text-emerald-600">${vipMonthly}/month</strong> — no ads, price alerts, and tools to find the best deals faster.`)
+            : vipMonthly === 'Ver planes' ? 'Compara gratis. Con VIP tienes más búsquedas, sin anuncios.'
             : `Desde <strong class="text-emerald-600">${vipMonthly}/mes</strong> — sin anuncios, con alertas de precio y herramientas para encontrar más rápido las mejores ofertas.`;
     }
     if (currentRegion === 'US') {
@@ -2363,7 +2363,7 @@ function applyRegionalCopy() {
     setTextById('pricing-chip-coupons', ui.pricing.chipCoupons);
     setTextById('pricing-button-label', ui.pricing.button);
 
-    // Título y copy con precio regional real (el estático $39 solo es válido en MX)
+    // Título y copy con el precio regional de Stripe
     // + mención del plan anual (2 meses gratis), que ya existe en precios.html y Stripe.
     const vipLabels = getVipPriceLabels();
     const isEnglishPricing = isEnglishRegion();
@@ -2371,6 +2371,10 @@ function applyRegionalCopy() {
         setTextById('pricing-title', 'Get more from every comparison');
         setTextById('pricing-copy', 'View plans and billing details for the US market.');
         setTextById('pricing-button-label', 'View plans →');
+    } else if (vipLabels.monthly === 'Ver planes') {
+        // Stripe did not answer: describe the plan without inventing a price.
+        setTextById('pricing-title', isEnglishPricing ? 'VIP: 4× more searches, ad-free' : 'VIP: 4× más búsquedas, sin anuncios');
+        setTextById('pricing-copy', isEnglishPricing ? 'Price alerts · Price history · Cancel anytime' : 'Alertas de precio · Historial de precios · Cancela cuando quieras');
     } else {
         setHTMLById('pricing-title', isEnglishPricing
             ? `VIP for <span class="text-emerald-600">${vipLabels.monthly}/month</span> — 4× more searches, ad-free`
@@ -4336,25 +4340,45 @@ async function initApp() {
                 });
                 if (!response.ok) throw new Error(`HTTP ${response.status}`);
                 const sub = await response.json();
-                if (!sub.active) { panel.classList.add('hidden'); return; }
+                if (!sub.active) {
+                    panel.classList.add('hidden');
+                    if (changing) showToast(isEN ? 'Subscription canceled.' : 'Suscripción cancelada.', 'success');
+                    return;
+                }
+                const pay = document.getElementById('subscription-pay');
+                pay.classList.toggle('hidden', !sub.payUrl);
+                pay.textContent = isEN ? 'Pay now' : 'Pagar ahora';
+                if (sub.payUrl) pay.href = sub.payUrl;
                 const date = sub.currentPeriodEnd
                     ? new Date(sub.currentPeriodEnd).toLocaleDateString(isEN ? 'en-US' : 'es-MX', { day: 'numeric', month: 'long', year: 'numeric' })
                     : '';
                 text.textContent = sub.cancelAtPeriodEnd
                     ? (isEN ? `Canceled. You keep your plan until ${date || 'the end of the paid period'}.` : `Cancelada. Conservas tu plan hasta ${date ? `el ${date}` : 'el final del periodo pagado'}.`)
                     : (isEN ? `Your subscription renews${date ? ` on ${date}` : ' automatically'}.` : `Tu suscripción se renueva ${date ? `el ${date}` : 'automáticamente'}.`);
-                button.textContent = sub.cancelAtPeriodEnd
+                if (sub.pastDue) text.textContent = isEN
+                    ? 'Your last payment failed, so your plan is paused.'
+                    : 'Tu último pago falló y tu plan está en pausa.';
+                const canResume = sub.cancelAtPeriodEnd && !sub.pastDue;
+                button.textContent = canResume
                     ? (isEN ? 'Keep my subscription' : 'Reactivar suscripción')
                     : (isEN ? 'Cancel subscription' : 'Cancelar suscripción');
                 button.onclick = () => {
-                    if (!sub.cancelAtPeriodEnd && !window.confirm(isEN
-                        ? 'Cancel your subscription? You keep your plan until the end of the paid period.'
-                        : '¿Cancelar tu suscripción? Conservas tu plan hasta el final del periodo pagado.')) return;
-                    loadSubscriptionPanel(sub.cancelAtPeriodEnd);
+                    const question = sub.pastDue
+                        ? (isEN ? 'Cancel your subscription? It ends now and the pending payment is dropped.' : '¿Cancelar tu suscripción? Termina ahora y se anula el pago pendiente.')
+                        : (isEN ? 'Cancel your subscription? You keep your plan until the end of the paid period.' : '¿Cancelar tu suscripción? Conservas tu plan hasta el final del periodo pagado.');
+                    if (!canResume && !window.confirm(question)) return;
+                    loadSubscriptionPanel(canResume);
                 };
                 panel.classList.remove('hidden');
             } catch (error) {
                 console.warn('[Stripe] Suscripción:', error.message);
+                if (!changing) {
+                    document.getElementById('subscription-pay').classList.add('hidden');
+                    text.textContent = isEN ? 'We could not load your subscription.' : 'No pudimos consultar tu suscripción.';
+                    button.textContent = isEN ? 'Try again' : 'Reintentar';
+                    button.onclick = () => loadSubscriptionPanel();
+                    panel.classList.remove('hidden');
+                }
                 if (changing) showToast(isEN ? 'We could not make the change. Please try again.' : 'No pudimos hacer el cambio. Intenta de nuevo.', 'error');
             } finally {
                 button.disabled = false;
@@ -5585,7 +5609,7 @@ async function initApp() {
                                         ${signupButton}
                     <a href="${sanitize(vipUrl)}" class="w-full bg-amber-500 hover:bg-amber-600 text-white px-8 py-3.5 rounded-2xl font-bold transition-all shadow-lg shadow-amber-500/20 flex items-center justify-center gap-2">
                                             <span>⚡</span>
-                                            <span>${getLocalizedText('Hacerme VIP — $39 MXN/mes', currentRegion === 'US' ? 'View plans' : 'Go VIP — $39 MXN/mo')}</span>
+                                            <span>${getLocalizedText('Ver plan VIP', 'View plans')}</span>
                                         </a>
                                         ${rewardAvailable ? `
                                         <button onclick="window.watchRewardedAdForSearches();" class="w-full bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-8 py-3.5 rounded-2xl font-bold transition-all flex justify-center items-center gap-2">
@@ -5675,7 +5699,7 @@ async function initApp() {
                             vipNudge.innerHTML = `
                                 <div class="text-center md:text-left min-w-0">
                                     <p class="text-xs font-black text-amber-700 uppercase tracking-wide mb-1">⚡ ${getLocalizedText('Busca más profundo con VIP', 'Search deeper with VIP')}</p>
-                                    <p class="text-sm text-slate-700 font-medium">${getLocalizedText('Con VIP revisas más variantes, más tiendas y recibes alertas cuando baje el precio — por solo $39 MXN/mes.', currentRegion === 'US' ? 'Compare products for free. View plans and availability.' : 'With VIP you check more variants, more stores and get price drop alerts — for only $39 MXN/mo.')}</p>
+                                    <p class="text-sm text-slate-700 font-medium">${getLocalizedText('Con VIP revisas más variantes, más tiendas y recibes alertas cuando baje el precio.', currentRegion === 'US' ? 'Compare products for free. View plans and availability.' : 'With VIP you check more variants, more stores and get price drop alerts.')}</p>
                                 </div>
                                 <a href="${sanitize(vipUrl)}" class="flex-shrink-0 w-full md:w-auto bg-amber-500 hover:bg-amber-600 text-white px-5 py-2.5 rounded-2xl text-sm font-black transition-colors shadow-md shadow-amber-500/20 text-center">
                                     ${getLocalizedText('Ver VIP', 'See VIP')}
