@@ -116,3 +116,17 @@ test('equal matches with unknown totals order by listed price only inside one cu
  assert.deepEqual(rankOffers([row('Phone A',300,'MXN'),row('Phone B',100,'MXN'),row('Phone C',200,'MXN')],'Phone').map(x=>x.price),[100,200,300]);
  assert.deepEqual(rankOffers([row('Phone A',300,'MXN'),row('Phone B',100,'USD')],'Phone').map(x=>x.price),[300,100]);
 });
+test('offers with an unconfirmed currency follow confirmed ones and the order is stable',()=>{
+ const {rankOffers}=require('../src/services/resultQuality');
+ const row=(title,price,currency)=>({title,price,currency});
+ const rows=[row('Phone A',749,null),row('Phone Z',300,'MXN'),row('Phone M',50,null),row('Phone C',200,'MXN')];
+ for(const input of [rows,[...rows].reverse()]) assert.deepEqual(rankOffers(input,'Phone').map(x=>x.price),[200,300,749,50]);
+});
+test('an advertised saving is never read as the price',()=>{
+ const {resolvePriceMetadata,extractSnippetPrice}=require('../src/services/shoppingService');
+ const text='con descuento 4999 pesos, precio original: 8999 pesos. $4,999. $8,999. Ahorro 4000 pesos. Ahorro $4,000. Ahorra hasta $4,000.00';
+ const meta=resolvePriceMetadata({primaryPrice:extractSnippetPrice(text),text,sourceType:'broad_web'});
+ assert.equal(meta.price,4999); assert.ok(!meta.observedPrices.includes(4000));
+ assert.equal(extractSnippetPrice('Ahorra $500. Precio $1,500'),1500);
+ assert.equal(extractSnippetPrice('Save $50 now $199.99'),199.99);
+});

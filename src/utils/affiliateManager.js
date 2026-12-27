@@ -1,6 +1,7 @@
 const sanitizeAffiliateValue = (value = '') => {
     const normalized = String(value || '').trim();
-    return !normalized || /^(pending|todo|n\/a|null|undefined)$/i.test(normalized) ? '' : normalized;
+    // A sample value copied from a template credits the commission to nobody.
+    return !normalized || /^(pending|todo|n\/a|null|undefined)$|^(?:tu|your|my)[_-](?:tag|affiliate|afiliado)/i.test(normalized) ? '' : normalized;
 };
 const onDomain = (host, domain) => host === domain || host.endsWith(`.${domain}`);
 const amazonTags = {
