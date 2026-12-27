@@ -1,11 +1,8 @@
 console.log('SCRIPT TOP: app.js is starting...');
 // --- Global State ---
 let supabaseClient = null;
-let stripePaymentLink = null;
 let currentUser = null;
-let stripeB2bPaymentLink = null;
-let stripeVipAnnualPaymentLink = null;
-let stripeB2bAnnualPaymentLink = null;
+let currentStripePlanPrices = null;
 
 // Canonical list of plans that grant VIP/premium access
 const VIP_PLANS = ['personal_vip', 'personal_vip_annual', 'b2b', 'b2b_annual', 'vip', 'pro'];
@@ -13,20 +10,23 @@ function isVipPlan(plan) { return VIP_PLANS.includes(String(plan || '').toLowerC
 let _allProducts = [];
 let latestFlashDealsRequestId = 0;
 
-function appendClientReferenceId(baseUrl, userId) {
-    if (!baseUrl || !userId) return baseUrl;
-    const separator = baseUrl.includes('?') ? '&' : '?';
-    return `${baseUrl}${separator}client_reference_id=${encodeURIComponent(userId)}`;
-}
-
-async function startStripeCheckout(plan, fallbackUrl = '') {
+async function startStripeCheckout(plan) {
     if (!currentUser) {
-        showToast('Inicia sesión primero para suscribirte', 'info');
+        showToast(isEnglishRegion(currentRegion) ? 'Sign in to choose a plan.' : 'Inicia sesión para elegir un plan.', 'info');
         openModal();
         return;
     }
 
     try {
+        if (currentRegion === 'US') {
+            const normalizedPlan = plan === 'vip' ? 'personal_vip' : (plan === 'vip_annual' ? 'personal_vip_annual' : plan);
+            const catalogResponse = await fetch('/api/stripe/plan-prices?country=US');
+            const catalog = catalogResponse.ok ? await catalogResponse.json() : null;
+            if (!catalog?.plans?.[normalizedPlan]) {
+                window.location.assign('/precios.html?region=US');
+                return;
+            }
+        }
         const { data: sessionData } = await supabaseClient.auth.getSession();
         const token = sessionData?.session?.access_token || '';
         const res = await fetch('/api/stripe/create-checkout-session', {
@@ -35,7 +35,7 @@ async function startStripeCheckout(plan, fallbackUrl = '') {
                 'Content-Type': 'application/json',
                 'Authorization': `Bearer ${token}`
             },
-            body: JSON.stringify({ plan, email: currentUser.email || '' })
+            body: JSON.stringify({ plan, email: currentUser.email || '', country: currentRegion || detectRegion() })
         });
         const data = await res.json().catch(() => ({}));
         if (res.ok && data.url) {
@@ -45,11 +45,7 @@ async function startStripeCheckout(plan, fallbackUrl = '') {
         throw new Error(data.error || 'No se pudo iniciar checkout');
     } catch (error) {
         console.warn('[Stripe] Checkout Session fallback:', error.message);
-        if (fallbackUrl) {
-            window.open(appendClientReferenceId(fallbackUrl, currentUser.id), '_blank');
-        } else {
-            showToast('No se pudo iniciar el checkout. Intenta más tarde.', 'error');
-        }
+        showToast(error.message || (isEnglishRegion(currentRegion) ? 'This plan is not available in your market yet.' : 'Este plan no está disponible en tu mercado todavía.'), 'error');
     }
 }
 
@@ -534,18 +530,18 @@ const REGION_UI_COPY = {
             searchesLeft: 'Búsquedas restantes: {count}',
             upgradeTitle: '¡Sube de Nivel AHORA!',
             upgradeCopy: 'Hazte VIP y accede a más capacidad de búsqueda, sin anuncios y con mejores herramientas.',
-            upgradeButton: 'Comprar Acceso VIP ($39)',
+            upgradeButton: 'Ver plan VIP',
             historyTitle: 'Historial de Búsquedas',
             historySubtitle: 'Revisa tus compras pasadas',
             logout: 'Cerrar Sesión Segura'
         },
         pricing: {
             badge: 'Más valor por menos',
-            titleHtml: 'VIP por <span class="text-emerald-600">$39/mes</span> — 4× más búsquedas, sin anuncios',
-            copyHtml: 'Alertas de precio · Cupones exclusivos · Cancela cuando quieras',
+            titleHtml: 'VIP: 4× más búsquedas, sin anuncios',
+            copyHtml: 'Alertas de precio · Historial de precios · Cancela cuando quieras',
             chipAds: 'Sin anuncios',
             chipAlerts: 'Alertas de precio',
-            chipCoupons: 'Cupones exclusivos',
+            chipCoupons: 'Historial de precios',
             button: 'Activar VIP →'
         },
         footer: {
@@ -771,18 +767,18 @@ const REGION_UI_COPY = {
             searchesLeft: 'Searches left: {count}',
             upgradeTitle: 'Upgrade NOW!',
             upgradeCopy: 'Go VIP and unlock more search capacity, no ads, and better tools.',
-            upgradeButton: 'Buy VIP Access ($39)',
+            upgradeButton: 'See the VIP plan',
             historyTitle: 'Search History',
             historySubtitle: 'Review your past searches',
             logout: 'Secure Sign Out'
         },
         pricing: {
             badge: 'More value for less',
-            titleHtml: 'VIP for <span class="text-emerald-600">$39/month</span> — 4× more searches, ad-free',
-            copyHtml: 'Price alerts · Exclusive coupons · Cancel anytime',
+            titleHtml: 'VIP: 4× more searches, ad-free',
+            copyHtml: 'Price alerts · Price history · Cancel anytime',
             chipAds: 'No ads',
             chipAlerts: 'Price alerts',
-            chipCoupons: 'Exclusive coupons',
+            chipCoupons: 'Price history',
             button: 'Activate VIP →'
         },
         footer: {
@@ -1442,6 +1438,20 @@ function sanitize(str) {
     }[m]));
 };
 
+function safeExternalUrl(value) {
+    try {
+        const url = new URL(String(value || ''), window.location.origin);
+        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return '';
+        return url.href;
+    } catch {
+        return '';
+    }
+}
+
+function serializeJsonForHtmlScript(value) {
+    return JSON.stringify(value).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026');
+}
+
 function getRegionConfig() {
     return REGION_LABELS[currentRegion] || REGION_LABELS.MX;
 }
@@ -1450,12 +1460,33 @@ function getRegionUICopy() {
     return REGION_UI_COPY[currentRegion] || REGION_UI_COPY.MX;
 }
 
-// Precios VIP reales por región — deben coincidir con plan_prices (Supabase)
-// y con la tabla PRICING de precios.html. El "$39" estático solo aplica a MX.
+// Precios VIP por región, solo desde Stripe. Sin respuesta no se muestra un monto.
 function getVipPriceLabels(regionCode = currentRegion) {
-    // Stripe solo cobra en MXN — todos los planes muestran precio real
-    void regionCode;
-    return { monthly: '$39 MXN', annual: '$399 MXN' };
+    const region = String(regionCode || '').toUpperCase();
+    const expectedCountry = region === 'US' ? 'US' : 'MX';
+    const catalog = currentStripePlanPrices?.country === expectedCountry ? currentStripePlanPrices.plans : null;
+    const format = (price) => {
+        if (!price || !Number.isInteger(price.amount)) return null;
+        const currency = price.currency || (expectedCountry === 'US' ? 'USD' : 'MXN');
+        const locale = expectedCountry === 'US' ? 'en-US' : 'es-MX';
+        return new Intl.NumberFormat(locale, { style: 'currency', currency, maximumFractionDigits: 2 }).format(price.amount / 100);
+    }
+    const monthly = format(catalog?.personal_vip);
+    const annual = format(catalog?.personal_vip_annual);
+    if (region === 'US') return { monthly: monthly || 'See plans', annual: annual || 'Not available' };
+    return { monthly: monthly || 'Ver planes', annual: annual || 'No disponible' };
+}
+
+async function loadStripePlanPrices(country = currentRegion) {
+    const requestedCountry = String(country || 'MX').toUpperCase() === 'US' ? 'US' : 'MX';
+    try {
+        const response = await fetch(`/api/stripe/plan-prices?country=${requestedCountry}`);
+        if (!response.ok) throw new Error('Price catalog unavailable');
+        const catalog = await response.json();
+        currentStripePlanPrices = { country: catalog.country, plans: catalog.plans || {} };
+    } catch {
+        currentStripePlanPrices = { country: requestedCountry, plans: {} };
+    }
 }
 
 function setTextById(id, value) {
@@ -2030,9 +2061,19 @@ function applyRegionalCopy() {
     const ui = getRegionUICopy();
     const isEnglish = isEnglishRegion(currentRegion);
     document.documentElement.lang = isEnglish ? 'en-US' : 'es';
+    const localizedTitle = isEnglish ? 'Lumu — Compare offers with confidence' : 'Lumu — Compara precios y decide mejor';
+    document.title = localizedTitle;
+    document.querySelector('meta[property="og:title"]')?.setAttribute('content', localizedTitle);
+    document.querySelector('meta[name="twitter:title"]')?.setAttribute('content', localizedTitle);
     const languageBucket = getLanguageBucket(currentRegion);
     const regionBadge = currentRegion === 'auto' ? 'AUTO' : currentRegion;
     const savedOverride = localStorage.getItem(REGION_OVERRIDE_KEY) || 'auto';
+    document.querySelectorAll('a[href="/precios.html"]').forEach((link) => {
+        link.href = `/precios.html?region=${encodeURIComponent(currentRegion)}`;
+    });
+    document.querySelectorAll('a[href="/"]').forEach((link) => {
+        link.href = `/?region=${encodeURIComponent(currentRegion)}`;
+    });
 
     const searchInputEl = document.getElementById('search-input');
     if (searchInputEl) searchInputEl.placeholder = config.searchPlaceholder;
@@ -2106,8 +2147,22 @@ function applyRegionalCopy() {
     if (pricingCopy) {
         const vipMonthly = getVipPriceLabels().monthly;
         pricingCopy.innerHTML = isEnglish
-            ? `From <strong class="text-emerald-600">${vipMonthly}/month</strong> — no ads, price alerts, and tools to find the best deals faster.`
+            ? (currentRegion === 'US' && vipMonthly === 'See plans'
+                ? 'Compare products for free. US subscription pricing will appear here when available.'
+                : `From <strong class="text-emerald-600">${vipMonthly}/month</strong> — no ads, price alerts, and tools to find the best deals faster.`)
+            : vipMonthly === 'Ver planes' ? 'Compara gratis. Con VIP tienes más búsquedas, sin anuncios.'
             : `Desde <strong class="text-emerald-600">${vipMonthly}/mes</strong> — sin anuncios, con alertas de precio y herramientas para encontrar más rápido las mejores ofertas.`;
+    }
+    if (currentRegion === 'US') {
+        const labels = getVipPriceLabels();
+        if (labels.monthly === 'See plans') {
+            setTextById('pricing-title', 'Get more from every comparison');
+            setTextById('pricing-copy', 'View plans and billing details for the US market.');
+        } else {
+            setHTMLById('pricing-title', `VIP for <span class="text-emerald-600">${labels.monthly}/month</span> — 4× more searches, ad-free`);
+            setTextById('pricing-copy', `Price alerts · Price history · Cancel anytime · Annual: ${labels.annual}/year`);
+        }
+        setTextById('pricing-button-label', 'View plans →');
     }
 
     const flashDealsSection = document.getElementById('flash-deals-section');
@@ -2308,16 +2363,26 @@ function applyRegionalCopy() {
     setTextById('pricing-chip-coupons', ui.pricing.chipCoupons);
     setTextById('pricing-button-label', ui.pricing.button);
 
-    // Título y copy con precio regional real (el estático $39 solo es válido en MX)
+    // Título y copy con el precio regional de Stripe
     // + mención del plan anual (2 meses gratis), que ya existe en precios.html y Stripe.
     const vipLabels = getVipPriceLabels();
     const isEnglishPricing = isEnglishRegion();
-    setHTMLById('pricing-title', isEnglishPricing
-        ? `VIP for <span class="text-emerald-600">${vipLabels.monthly}/month</span> — 4× more searches, ad-free`
-        : `VIP por <span class="text-emerald-600">${vipLabels.monthly}/mes</span> — 4× más búsquedas, sin anuncios`);
-    setHTMLById('pricing-copy', isEnglishPricing
-        ? `Price alerts · Exclusive coupons · Cancel anytime · Or save with annual (${vipLabels.annual}/yr)`
-        : `Alertas de precio · Cupones exclusivos · Cancela cuando quieras · O ahorra pagando anual (${vipLabels.annual}/año)`);
+    if (currentRegion === 'US') {
+        setTextById('pricing-title', 'Get more from every comparison');
+        setTextById('pricing-copy', 'View plans and billing details for the US market.');
+        setTextById('pricing-button-label', 'View plans →');
+    } else if (vipLabels.monthly === 'Ver planes') {
+        // Stripe did not answer: describe the plan without inventing a price.
+        setTextById('pricing-title', isEnglishPricing ? 'VIP: 4× more searches, ad-free' : 'VIP: 4× más búsquedas, sin anuncios');
+        setTextById('pricing-copy', isEnglishPricing ? 'Price alerts · Price history · Cancel anytime' : 'Alertas de precio · Historial de precios · Cancela cuando quieras');
+    } else {
+        setHTMLById('pricing-title', isEnglishPricing
+            ? `VIP for <span class="text-emerald-600">${vipLabels.monthly}/month</span> — 4× more searches, ad-free`
+            : `VIP por <span class="text-emerald-600">${vipLabels.monthly}/mes</span> — 4× más búsquedas, sin anuncios`);
+        setHTMLById('pricing-copy', isEnglishPricing
+            ? `Price alerts · Price history · Cancel anytime · Or save with annual (${vipLabels.annual}/yr)`
+            : `Alertas de precio · Historial de precios · Cancela cuando quieras · O ahorra pagando anual (${vipLabels.annual}/año)`);
+    }
 
     setTextById('footer-brand-tagline', config.footer.tagline);
     setTextById('footer-brand-supporting', ui.footer.supporting);
@@ -2444,12 +2509,13 @@ function applyRegionalCopy() {
     syncLocationFilterLabels();
 }
 
-function renderSearchContext({ query = '', radius = 'global', safeStoresOnly = false, preferredStoreKey = '', preferredStoreKeys = [], preferredStoreMode = 'prefer', resultCount = 0 } = {}) {
+function renderSearchContext({ query = '', originalQuery = '', normalizedQuery = '', radius = 'global', safeStoresOnly = false, preferredStoreKey = '', preferredStoreKeys = [], preferredStoreMode = 'prefer', resultCount = 0 } = {}) {
     const config = getRegionConfig();
     const panel = document.getElementById('search-context-panel');
     const scopePill = document.getElementById('search-scope-pill');
     const resultsSummary = document.getElementById('search-results-summary');
     const querySummary = document.getElementById('search-query-summary');
+    const interpretationPanel = document.getElementById('search-interpretation');
     const chipsContainer = document.getElementById('active-search-chips');
 
     if (!panel || !scopePill || !resultsSummary || !querySummary || !chipsContainer) return;
@@ -2459,6 +2525,43 @@ function renderSearchContext({ query = '', radius = 'global', safeStoresOnly = f
     scopePill.textContent = config.scopes[scopeKey];
     resultsSummary.textContent = `${resultCount} ${config.resultsFound}`;
     querySummary.innerHTML = `<span class="font-bold text-slate-800">${config.searchFor}:</span> <span class="text-slate-600">“${sanitize(query)}”</span>`;
+
+    if (interpretationPanel) {
+        interpretationPanel.replaceChildren();
+        const sourceQuery = String(originalQuery || '').trim();
+        const interpretedQuery = String(normalizedQuery || '').trim();
+        if (sourceQuery && interpretedQuery && sourceQuery.localeCompare(interpretedQuery, undefined, { sensitivity: 'accent' }) !== 0) {
+            const label = document.createElement('span');
+            label.className = 'text-xs font-semibold text-slate-500';
+            label.textContent = getLocalizedText('Lumu entendió:', 'Lumu understood:');
+
+            const editChip = document.createElement('button');
+            editChip.type = 'button';
+            editChip.className = 'inline-flex min-h-11 max-w-full items-center gap-2 rounded-full border border-emerald-200 bg-white px-3 py-2 text-left text-xs font-bold text-emerald-800 shadow-sm transition-colors hover:border-emerald-400 hover:bg-emerald-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600';
+            editChip.setAttribute('aria-label', getLocalizedText(`Editar búsqueda interpretada: ${interpretedQuery}`, `Edit interpreted search: ${interpretedQuery}`));
+            const queryText = document.createElement('span');
+            queryText.className = 'truncate';
+            queryText.textContent = interpretedQuery;
+            const editLabel = document.createElement('span');
+            editLabel.className = 'shrink-0 text-emerald-700 underline underline-offset-2';
+            editLabel.textContent = getLocalizedText('Editar', 'Edit');
+            editChip.append(queryText, editLabel);
+            editChip.addEventListener('click', () => {
+                if (!searchInput) return;
+                searchInput.value = interpretedQuery;
+                searchInput.style.height = '56px';
+                searchInput.style.height = `${searchInput.scrollHeight}px`;
+                searchInput.focus();
+                searchInput.setSelectionRange(searchInput.value.length, searchInput.value.length);
+                searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+            });
+
+            interpretationPanel.append(label, editChip);
+            interpretationPanel.classList.remove('hidden');
+        } else {
+            interpretationPanel.classList.add('hidden');
+        }
+    }
 
     const chips = [
         `<span class="inline-flex items-center rounded-full border border-emerald-200 bg-white px-3 py-1 text-xs font-bold text-emerald-700 shadow-sm">${config.scopes[scopeKey]}</span>`,
@@ -3352,27 +3455,33 @@ async function initApp() {
                 console.log('Config loaded:', config);
                 if (config.detectedCountry && REGION_LABELS[config.detectedCountry]) {
                     serverDetectedRegion = config.detectedCountry;
-                    currentRegion = config.detectedCountry;
+                    currentRegion = detectRegion();
+                    applyRegionalCopy();
                 }
+                await loadStripePlanPrices(currentRegion || detectRegion());
+                applyRegionalCopy();
                 if (config.supabaseUrl && window.supabase) {
                     supabaseClient = window.supabase.createClient(config.supabaseUrl, config.supabaseAnonKey);
                     window.supabaseClient = supabaseClient; // Polyfill for the rest of the app
                 }
-                if (config.stripePaymentLink) stripePaymentLink = config.stripePaymentLink;
-                if (config.stripeB2bPaymentLink) stripeB2bPaymentLink = config.stripeB2bPaymentLink;
-                if (config.stripeVipAnnualPaymentLink) stripeVipAnnualPaymentLink = config.stripeVipAnnualPaymentLink;
-                if (config.stripeB2bAnnualPaymentLink) stripeB2bAnnualPaymentLink = config.stripeB2bAnnualPaymentLink;
-                window.stripeB2bPaymentLink = stripeB2bPaymentLink;
-                window.stripeVipAnnualPaymentLink = stripeVipAnnualPaymentLink;
-                window.stripeB2bAnnualPaymentLink = stripeB2bAnnualPaymentLink;
                 // Store config globally for push notifications and ad tags
                 window.__LUMU_CONFIG = {
                     vapidPublicKey: config.vapidPublicKey || '',
                     rewardedAdTagUrl: config.rewardedAdTagUrl || ''
                 };
-                // Populate hardcoded Stripe buttons with live config
+                // Upgrade actions use server-side country-specific prices.
                 const stripeBtn = document.getElementById('stripe-checkout-btn');
-                if (stripeBtn && config.stripePaymentLink) stripeBtn.href = config.stripePaymentLink;
+                if (stripeBtn) {
+                    stripeBtn.href = `/precios.html?region=${encodeURIComponent(currentRegion || detectRegion())}`;
+                    stripeBtn.addEventListener('click', (event) => {
+                        event.preventDefault();
+                        if (currentRegion === 'US') {
+                            window.location.assign('/precios.html?region=US');
+                            return;
+                        }
+                        startStripeCheckout('personal_vip');
+                    });
+                }
             } else {
                 console.warn('Config fetch failed or timed out.');
             }
@@ -4039,51 +4148,23 @@ async function initApp() {
         // --- Pricing Section Buttons ---
         const btnPricingVip = document.getElementById('btn-pricing-vip');
         if (btnPricingVip) btnPricingVip.addEventListener('click', () => {
-            if (!currentUser) {
-                showToast('Inicia sesión primero para suscribirte', 'info');
-                openModal();
+            if (currentRegion === 'US') {
+                window.location.assign('/precios.html?region=US');
                 return;
             }
-            if (stripePaymentLink) {
-                trackMetaEventSafe('PlanSelected', {
-                    plan_name: 'vip',
-                    plan_price: 39,
-                    currency: 'MXN',
-                    source: 'homepage_pricing'
-                });
-                trackFunnelEvent('checkout_click', {
-                    action_context: 'homepage_pricing',
-                    price: 39,
-                    brand: 'vip'
-                });
-                window.open(`${stripePaymentLink}?client_reference_id=${encodeURIComponent(currentUser.id)}`, '_blank');
-            } else {
-                showToast('Link de pago no disponible. Intenta más tarde.', 'error');
-            }
+            trackMetaEventSafe('PlanSelected', { plan_name: 'personal_vip', country: currentRegion, source: 'homepage_pricing' });
+            trackFunnelEvent('checkout_click', { action_context: 'homepage_pricing', country_code: currentRegion, brand: 'personal_vip' });
+            startStripeCheckout('personal_vip');
         });
         const btnPricingB2b = document.getElementById('btn-pricing-b2b');
         if (btnPricingB2b) btnPricingB2b.addEventListener('click', () => {
-            if (!currentUser) {
-                showToast('Inicia sesión primero para suscribirte', 'info');
-                openModal();
+            if (currentRegion === 'US') {
+                window.location.assign('/precios.html?region=US');
                 return;
             }
-            if (window.stripeB2bPaymentLink) {
-                trackMetaEventSafe('PlanSelected', {
-                    plan_name: 'b2b',
-                    plan_price: 199,
-                    currency: 'MXN',
-                    source: 'homepage_pricing'
-                });
-                trackFunnelEvent('checkout_click', {
-                    action_context: 'homepage_pricing',
-                    price: 199,
-                    brand: 'b2b'
-                });
-                window.open(`${window.stripeB2bPaymentLink}?client_reference_id=${encodeURIComponent(currentUser.id)}`, '_blank');
-            } else {
-                showToast('Contacta a ventas: soporte.lumu@gmail.com', 'info');
-            }
+            trackMetaEventSafe('PlanSelected', { plan_name: 'b2b', country: currentRegion, source: 'homepage_pricing' });
+            trackFunnelEvent('checkout_click', { action_context: 'homepage_pricing', country_code: currentRegion, brand: 'b2b' });
+            startStripeCheckout('b2b');
         });
 
         if (btnPricingVip || btnPricingB2b) {
@@ -4239,6 +4320,71 @@ async function initApp() {
         closeProfileBtn = document.getElementById('close-profile-modal');
         profileBackdrop = document.getElementById('profile-backdrop');
 
+        // Subscription state always comes from Stripe through the API.
+        const loadSubscriptionPanel = async (renew) => {
+            const panel = document.getElementById('subscription-panel');
+            const text = document.getElementById('subscription-text');
+            const button = document.getElementById('btn-subscription');
+            if (!panel || !text || !button) return;
+            const isEN = isEnglishRegion();
+            const changing = typeof renew === 'boolean';
+            if (!changing) panel.classList.add('hidden');
+            button.disabled = true;
+            try {
+                const { data } = await window.supabaseClient.auth.getSession();
+                const token = data?.session?.access_token || '';
+                const response = await fetch('/api/stripe/subscription', {
+                    method: changing ? 'POST' : 'GET',
+                    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                    ...(changing ? { body: JSON.stringify({ renew }) } : {})
+                });
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                const sub = await response.json();
+                if (!sub.active) {
+                    panel.classList.add('hidden');
+                    if (changing) showToast(isEN ? 'Subscription canceled.' : 'Suscripción cancelada.', 'success');
+                    return;
+                }
+                const pay = document.getElementById('subscription-pay');
+                pay.classList.toggle('hidden', !sub.payUrl);
+                pay.textContent = isEN ? 'Pay now' : 'Pagar ahora';
+                if (sub.payUrl) pay.href = sub.payUrl;
+                const date = sub.currentPeriodEnd
+                    ? new Date(sub.currentPeriodEnd).toLocaleDateString(isEN ? 'en-US' : 'es-MX', { day: 'numeric', month: 'long', year: 'numeric' })
+                    : '';
+                text.textContent = sub.cancelAtPeriodEnd
+                    ? (isEN ? `Canceled. You keep your plan until ${date || 'the end of the paid period'}.` : `Cancelada. Conservas tu plan hasta ${date ? `el ${date}` : 'el final del periodo pagado'}.`)
+                    : (isEN ? `Your subscription renews${date ? ` on ${date}` : ' automatically'}.` : `Tu suscripción se renueva ${date ? `el ${date}` : 'automáticamente'}.`);
+                if (sub.pastDue) text.textContent = isEN
+                    ? 'Your last payment failed, so your plan is paused.'
+                    : 'Tu último pago falló y tu plan está en pausa.';
+                const canResume = sub.cancelAtPeriodEnd && !sub.pastDue;
+                button.textContent = canResume
+                    ? (isEN ? 'Keep my subscription' : 'Reactivar suscripción')
+                    : (isEN ? 'Cancel subscription' : 'Cancelar suscripción');
+                button.onclick = () => {
+                    const question = sub.pastDue
+                        ? (isEN ? 'Cancel your subscription? It ends now and the pending payment is dropped.' : '¿Cancelar tu suscripción? Termina ahora y se anula el pago pendiente.')
+                        : (isEN ? 'Cancel your subscription? You keep your plan until the end of the paid period.' : '¿Cancelar tu suscripción? Conservas tu plan hasta el final del periodo pagado.');
+                    if (!canResume && !window.confirm(question)) return;
+                    loadSubscriptionPanel(canResume);
+                };
+                panel.classList.remove('hidden');
+            } catch (error) {
+                console.warn('[Stripe] Suscripción:', error.message);
+                if (!changing) {
+                    document.getElementById('subscription-pay').classList.add('hidden');
+                    text.textContent = isEN ? 'We could not load your subscription.' : 'No pudimos consultar tu suscripción.';
+                    button.textContent = isEN ? 'Try again' : 'Reintentar';
+                    button.onclick = () => loadSubscriptionPanel();
+                    panel.classList.remove('hidden');
+                }
+                if (changing) showToast(isEN ? 'We could not make the change. Please try again.' : 'No pudimos hacer el cambio. Intenta de nuevo.', 'error');
+            } finally {
+                button.disabled = false;
+            }
+        };
+
         window.openProfileModal = async (user) => {
             if (!profileModal) return;
 
@@ -4261,7 +4407,7 @@ async function initApp() {
                 try {
                     const [{ data: profileData }, { data: usageData }] = await Promise.all([
                         sb.from('profiles').select('is_premium, plan').eq('id', user.id).single(),
-                        sb.from('user_search_usage').select('lifetime_searches, monthly_searches').eq('user_id', user.id).maybeSingle()
+                        sb.from('user_search_usage').select('monthly_searches').eq('user_id', user.id).maybeSingle()
                     ]);
 
                     if (profileData) {
@@ -4269,7 +4415,6 @@ async function initApp() {
                         isVIP = !!profileData.is_premium || isVipPlan(plan);
                     }
 
-                    const lifetimeSearches = usageData?.lifetime_searches || 0;
                     const monthlySearches = usageData?.monthly_searches || 0;
 
                     if (plan === 'b2b' || plan === 'b2b_annual') {
@@ -4277,7 +4422,7 @@ async function initApp() {
                     } else if (isVIP) {
                         remainingSearchesText = ui.profile.searchesLeft.replace('{count}', Math.max(0, 40 - monthlySearches));
                     } else {
-                        remainingSearchesText = ui.profile.searchesLeft.replace('{count}', Math.max(0, 10 - lifetimeSearches));
+                        remainingSearchesText = ui.profile.searchesLeft.replace('{count}', Math.max(0, 10 - monthlySearches));
                     }
                 } catch (e) {
                     console.error('Error fetching profile usage', e);
@@ -4287,6 +4432,8 @@ async function initApp() {
             if (planName) planName.textContent = (plan === 'b2b' || plan === 'b2b_annual') ? 'Plan Revendedor B2B' : (isVIP ? ui.profile.planVip : ui.profile.planFree);
             if (statusBadge) statusBadge.textContent = (plan === 'b2b' || plan === 'b2b_annual') ? 'B2B' : (isVIP ? 'VIP' : ui.profile.statusFree);
             if (searchesLeft) searchesLeft.textContent = remainingSearchesText;
+
+            if (sb) loadSubscriptionPanel();
 
             // Cargar link de referido en la tarjeta del perfil
             const referralInput = document.getElementById('referral-link-input');
@@ -4898,6 +5045,7 @@ async function initApp() {
             let _searchDebounceTimer = null;
             searchInput.addEventListener('keydown', function (e) {
                 if (e.key === 'Enter' && !e.shiftKey) {
+                    if (currentFocus > -1 && autocompleteDropdown && !autocompleteDropdown.classList.contains('hidden')) return;
                     e.preventDefault();
                     clearTimeout(_searchDebounceTimer);
                     // trigger form submission manually
@@ -4907,12 +5055,14 @@ async function initApp() {
             // Fase 6: Autocomplete logic
             const autocompleteDropdown = document.getElementById('autocomplete-dropdown');
             let _autocompleteTimer = null;
+            let _autocompleteController = null;
             let currentFocus = -1;
 
             function renderAutocomplete(suggestions, isRecent = false) {
                 if (!autocompleteDropdown) return;
                 autocompleteDropdown.innerHTML = '';
                 currentFocus = -1;
+                searchInput.removeAttribute('aria-activedescendant');
                 const categoryBar = document.getElementById('category-icon-bar');
 
                 if (isRecent && suggestions.length > 0) {
@@ -4922,12 +5072,15 @@ async function initApp() {
                     autocompleteDropdown.appendChild(header);
                 }
 
-                suggestions.forEach((sugg) => {
+                suggestions.forEach((sugg, index) => {
                     const safeSuggestion = typeof sugg === 'string' ? sugg : (sugg?.query || '');
                     if (!safeSuggestion) return;
-                    const item = document.createElement('button');
-                    item.type = 'button';
-                    item.className = 'autocomplete-item w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-slate-50 transition-colors';
+                    const item = document.createElement('div');
+                    item.id = `autocomplete-option-${index}`;
+                    item.setAttribute('role', 'option');
+                    item.setAttribute('aria-selected', 'false');
+                    item.tabIndex = -1;
+                    item.className = 'autocomplete-item w-full min-h-11 flex items-center gap-3 px-4 py-3 text-left cursor-pointer hover:bg-slate-50 transition-colors';
                     const icon = isRecent
                         ? '<svg class="w-4 h-4 text-slate-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>'
                         : '<svg class="w-4 h-4 text-emerald-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35m1.85-5.15a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>';
@@ -4941,6 +5094,7 @@ async function initApp() {
                 });
                 if (categoryBar) categoryBar.classList.add('autocomplete-hidden');
                 autocompleteDropdown.classList.remove('hidden');
+                searchInput.setAttribute('aria-expanded', 'true');
             }
 
             function closeAutocomplete() {
@@ -4948,6 +5102,13 @@ async function initApp() {
                     autocompleteDropdown.classList.add('hidden');
                     // We don't clear innerHTML here immediately so clicks can register
                 }
+                if (_autocompleteController) {
+                    _autocompleteController.abort();
+                    _autocompleteController = null;
+                }
+                currentFocus = -1;
+                searchInput.setAttribute('aria-expanded', 'false');
+                searchInput.removeAttribute('aria-activedescendant');
                 const categoryBar = document.getElementById('category-icon-bar');
                 if (categoryBar && resultsWrapper?.classList.contains('hidden')) {
                     categoryBar.classList.remove('autocomplete-hidden');
@@ -4966,6 +5127,10 @@ async function initApp() {
             searchInput.addEventListener('input', function () {
                 clearTimeout(_searchDebounceTimer);
                 clearTimeout(_autocompleteTimer);
+                if (_autocompleteController) {
+                    _autocompleteController.abort();
+                    _autocompleteController = null;
+                }
                 
                 const val = this.value.trim();
                 
@@ -4980,20 +5145,25 @@ async function initApp() {
                     return;
                 }
 
+                closeAutocomplete();
                 // Autocomplete Fetch
                 _autocompleteTimer = setTimeout(async () => {
+                    const controller = new AbortController();
+                    _autocompleteController = controller;
                     try {
-                        const res = await fetch(`/api/autocomplete?q=${encodeURIComponent(val)}`);
+                        const res = await fetch(`/api/autocomplete?q=${encodeURIComponent(val)}`, { signal: controller.signal });
                         if (res.ok) {
                             const suggestions = await res.json();
-                            if (suggestions.length > 0 && this.value.trim() === val) {
+                            if (!controller.signal.aborted && _autocompleteController === controller && Array.isArray(suggestions) && suggestions.length > 0 && this.value.trim() === val) {
                                 renderAutocomplete(suggestions);
-                            } else {
+                            } else if (!controller.signal.aborted && this.value.trim() === val) {
                                 closeAutocomplete();
                             }
                         }
                     } catch (err) {
-                        console.error('Autocomplete error:', err);
+                        if (err.name !== 'AbortError') console.error('Autocomplete error:', err);
+                    } finally {
+                        if (_autocompleteController === controller) _autocompleteController = null;
                     }
                 }, 300); // 300ms debounce for autocomplete
 
@@ -5014,6 +5184,9 @@ async function initApp() {
                     e.preventDefault();
                     currentFocus--;
                     addActive(items);
+                } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    closeAutocomplete();
                 } else if (e.key === 'Enter') {
                     if (currentFocus > -1) {
                         e.preventDefault(); // Prevent form submit immediately
@@ -5028,6 +5201,8 @@ async function initApp() {
                 if (currentFocus >= items.length) currentFocus = 0;
                 if (currentFocus < 0) currentFocus = (items.length - 1);
                 items[currentFocus].classList.add('bg-emerald-50', 'dark:bg-emerald-900/40');
+                items[currentFocus].setAttribute('aria-selected', 'true');
+                searchInput.setAttribute('aria-activedescendant', items[currentFocus].id);
                 
                 // Keep selected item in scroll view
                 items[currentFocus].scrollIntoView({ block: 'nearest' });
@@ -5036,6 +5211,7 @@ async function initApp() {
             function removeActive(items) {
                 for (let i = 0; i < items.length; i++) {
                     items[i].classList.remove('bg-emerald-50', 'dark:bg-emerald-900/40');
+                    items[i].setAttribute('aria-selected', 'false');
                 }
             }
 
@@ -5397,8 +5573,7 @@ async function initApp() {
                             return;
                         }
                         const isPaywall = data.paywall;
-                        const vipLink = stripePaymentLink || data.stripe_url || '#';
-                        const vipUrl = vipLink !== '#' && currentUser ? `${vipLink}?client_reference_id=${encodeURIComponent(currentUser.id)}` : vipLink;
+                        const vipUrl = `/precios.html?region=${encodeURIComponent(currentRegion || detectRegion())}`;
                         if (isPaywall) {
                             const rewardAvailable = typeof hasRealRewardedAdConfigured === 'function' && hasRealRewardedAdConfigured();
                             const isES = currentRegion !== 'US';
@@ -5432,9 +5607,9 @@ async function initApp() {
                                     </div>
                                     <div class="flex flex-col gap-3 w-full max-w-xs">
                                         ${signupButton}
-                                        <a href="${sanitize(vipUrl)}" target="_blank" class="w-full bg-amber-500 hover:bg-amber-600 text-white px-8 py-3.5 rounded-2xl font-bold transition-all shadow-lg shadow-amber-500/20 flex items-center justify-center gap-2">
+                    <a href="${sanitize(vipUrl)}" class="w-full bg-amber-500 hover:bg-amber-600 text-white px-8 py-3.5 rounded-2xl font-bold transition-all shadow-lg shadow-amber-500/20 flex items-center justify-center gap-2">
                                             <span>⚡</span>
-                                            <span>${getLocalizedText('Hacerme VIP — $39 MXN/mes', 'Go VIP — $39 MXN/mo')}</span>
+                                            <span>${getLocalizedText('Ver plan VIP', 'View plans')}</span>
                                         </a>
                                         ${rewardAvailable ? `
                                         <button onclick="window.watchRewardedAdForSearches();" class="w-full bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-8 py-3.5 rounded-2xl font-bold transition-all flex justify-center items-center gap-2">
@@ -5491,12 +5666,6 @@ async function initApp() {
                     localStorage.setItem('lumu_searches_data', JSON.stringify(sgData));
                     // Fase 7: check achievements
                     if (typeof window.checkAchievementsOnSearch === 'function') window.checkAchievementsOnSearch();
-                    // Psicología de ventas: mostrar contador de búsquedas restantes con urgencia
-                    if (!currentUser) {
-                        const _vipLink = stripePaymentLink || '/precios.html';
-                        showSearchesRemainingBanner(sgData.count, 5, _vipLink);
-                    }
-
                     // Fase 6: Lumu Coins UI Update
                     if (data.lumu_coins_awarded === 1) {
                         const coinsBadge = document.getElementById('lumu-coins-nav');
@@ -5524,16 +5693,15 @@ async function initApp() {
                     if (currentUser && _currentSearchTier !== 'vip' && hasStoreFilterActive && !sessionStorage.getItem('lumu_vip_store_nudge_shown')) {
                         setTimeout(() => {
                             if (!resultsContainer) return;
-                            const vipLink = stripePaymentLink || '#';
-                            const vipUrl = vipLink !== '#' && currentUser ? `${vipLink}?client_reference_id=${encodeURIComponent(currentUser.id)}` : vipLink;
+                            const vipUrl = `/precios.html?region=${encodeURIComponent(currentRegion || detectRegion())}`;
                             const vipNudge = document.createElement('div');
                             vipNudge.className = 'col-span-full mt-4 rounded-3xl border border-amber-200 bg-gradient-to-r from-amber-50 to-orange-50 px-5 py-4 flex flex-col md:flex-row items-center justify-between gap-4 shadow-sm';
                             vipNudge.innerHTML = `
                                 <div class="text-center md:text-left min-w-0">
                                     <p class="text-xs font-black text-amber-700 uppercase tracking-wide mb-1">⚡ ${getLocalizedText('Busca más profundo con VIP', 'Search deeper with VIP')}</p>
-                                    <p class="text-sm text-slate-700 font-medium">${getLocalizedText('Con VIP revisas más variantes, más tiendas y recibes alertas cuando baje el precio — por solo $39 MXN/mes.', 'With VIP you check more variants, more stores and get price drop alerts — for only $39 MXN/mo.')}</p>
+                                    <p class="text-sm text-slate-700 font-medium">${getLocalizedText('Con VIP revisas más variantes, más tiendas y recibes alertas cuando baje el precio.', currentRegion === 'US' ? 'Compare products for free. View plans and availability.' : 'With VIP you check more variants, more stores and get price drop alerts.')}</p>
                                 </div>
-                                <a href="${sanitize(vipUrl)}" target="_blank" class="flex-shrink-0 w-full md:w-auto bg-amber-500 hover:bg-amber-600 text-white px-5 py-2.5 rounded-2xl text-sm font-black transition-colors shadow-md shadow-amber-500/20 text-center">
+                                <a href="${sanitize(vipUrl)}" class="flex-shrink-0 w-full md:w-auto bg-amber-500 hover:bg-amber-600 text-white px-5 py-2.5 rounded-2xl text-sm font-black transition-colors shadow-md shadow-amber-500/20 text-center">
                                     ${getLocalizedText('Ver VIP', 'See VIP')}
                                 </a>
                             `;
@@ -5584,6 +5752,8 @@ async function initApp() {
 
                     renderSearchContext({
                         query: data.intencion_detectada?.busqueda || finalQuery,
+                        originalQuery: finalQuery,
+                        normalizedQuery: data.search_metadata?.normalized_query || '',
                         radius,
                         safeStoresOnly,
                         includeKnownMarketplaces,
@@ -6094,16 +6264,7 @@ async function initApp() {
                             }]);
 
                             if (vote === 'up') {
-                                fetch('/api/memory', {
-                                    method: 'POST',
-                                    headers: { 'Content-Type': 'application/json' },
-                                    body: JSON.stringify({
-                                        query: searchInput.value || '',
-                                        responseText: text
-                                    })
-                                }).then(res => res.json()).then(data => console.log('RAG Guardado:', data));
-
-                                btnEl.innerHTML = '<span class="text-xs font-bold text-emerald-500">¡Aprendido! 🧠</span>';
+                                btnEl.innerHTML = `<span class="text-xs font-bold text-emerald-500">${isEnglishRegion() ? 'Thanks!' : '¡Gracias!'}</span>`;
                             } else {
                                 btnEl.innerHTML = '<span class="text-xs font-bold text-rose-500">Descartado 🗑️</span>';
                             }
@@ -6745,7 +6906,7 @@ async function initApp() {
                 const previousStoreValue = storeSelect.value || 'all';
                 const stores = [...new Set(renderableProducts.map(p => p.tienda))].filter(Boolean).sort();
                 storeSelect.innerHTML = `<option value="all">${getLocalizedText('Todas las tiendas', 'All stores')}</option>` + 
-                    stores.map(s => `<option value="${s}">${s}</option>`).join('');
+                    stores.map(s => `<option value="${sanitize(s)}">${sanitize(s)}</option>`).join('');
                 const preferredStoreDisplays = stores.filter(storeName => (options.preferredStoreKeys || []).includes(normalizeStoreFocusKey(storeName)));
                 const preferredStoreDisplay = preferredStoreDisplays.length === 1
                     ? preferredStoreDisplays[0]
@@ -6848,6 +7009,15 @@ async function initApp() {
             const isUS = currentRegion === 'US';
             const buyTimingPrediction = window._lastBuyTimingPrediction || null;
 
+            const hasMatchScores = products.some(product => product?._modelMatchScore !== undefined
+                && product?._modelMatchScore !== null
+                && Number.isFinite(Number(product._modelMatchScore)));
+            const isStrongMatch = product => Number(product?._modelMatchScore) >= 0.72;
+            const matchedProducts = hasMatchScores ? products.filter(isStrongMatch) : [];
+            const alternativeProducts = hasMatchScores ? products.filter(product => !isStrongMatch(product)) : [];
+            const groupByMatch = matchedProducts.length > 0 && alternativeProducts.length > 0;
+            const displayProducts = groupByMatch ? [...matchedProducts, ...alternativeProducts] : products;
+
             // --- NUEVO: Comparador Local vs Online ---
             const localProducts = products.filter(p => p.isLocalStore && typeof p.precio === 'number' && p.precio > 0);
             const onlineProducts = products.filter(p => !p.isLocalStore && typeof p.precio === 'number' && p.precio > 0);
@@ -6887,11 +7057,11 @@ async function initApp() {
                         <h4 class="text-sm font-black text-slate-800 uppercase tracking-wide mb-1 flex items-center gap-2">${isUS ? 'Local vs Online Analysis' : 'Análisis Local vs Online'} <span class="bg-indigo-100 text-indigo-700 text-[9px] px-2 py-0.5 rounded-full font-bold">BETA</span></h4>
                         <p class="text-sm text-slate-600 mb-3">${comparisonMsg}</p>
                         <div class="flex flex-wrap items-center justify-center md:justify-start gap-3 w-full">
-                            <div class="bg-emerald-50 text-emerald-800 px-3 py-1.5 rounded-lg border border-emerald-100 flex items-center gap-2 shadow-sm transition-transform hover:-translate-y-0.5" title="${bestLocal.tienda}">
+                            <div class="bg-emerald-50 text-emerald-800 px-3 py-1.5 rounded-lg border border-emerald-100 flex items-center gap-2 shadow-sm transition-transform hover:-translate-y-0.5" title="${sanitize(bestLocal.tienda)}">
                                 <span class="text-xs">📍 ${isUS ? 'Local:' : 'Local:'}</span> <span class="font-black text-base">${fmtLocal}</span>
                             </div>
                             <span class="text-slate-300 font-black text-[10px] mx-1">VS</span>
-                            <div class="bg-blue-50 text-blue-800 px-3 py-1.5 rounded-lg border border-blue-100 flex items-center gap-2 shadow-sm transition-transform hover:-translate-y-0.5" title="${bestOnline.tienda}">
+                            <div class="bg-blue-50 text-blue-800 px-3 py-1.5 rounded-lg border border-blue-100 flex items-center gap-2 shadow-sm transition-transform hover:-translate-y-0.5" title="${sanitize(bestOnline.tienda)}">
                                 <span class="text-xs">🌐 Online:</span> <span class="font-black text-base">${fmtOnline}</span>
                             </div>
                         </div>
@@ -6900,11 +7070,32 @@ async function initApp() {
                 resultsContainer.appendChild(compareBanner);
             }
 
-            // Find cheapest product for "Mejor precio" badge
-            const validPrices = products.filter(p => parseFloat(p.precio) > 0).map(p => parseFloat(p.precio));
-            const minPrice = validPrices.length > 0 ? Math.min(...validPrices) : null;
+            // Compare listed prices only within the same declared market and currency.
+            const cheapestByMarket = new Map();
+            products.forEach(item => {
+                const currency = String(item.currency || item.currencyCode || '').toUpperCase();
+                const country = String(item.countryCode || '').toUpperCase();
+                const amount = parseProductPriceValue(item.precio);
+                if (!/^[A-Z]{3}$/.test(currency) || !/^[A-Z]{2}$/.test(country) || amount <= 0) return;
+                const key = `${country}:${currency}`;
+                const group = cheapestByMarket.get(key) || { min: Infinity, count: 0 };
+                group.min = Math.min(group.min, amount);
+                group.count += 1;
+                cheapestByMarket.set(key, group);
+            });
 
-            products.forEach((product, index) => {
+            let renderedMatchSection = '';
+            displayProducts.forEach((product, index) => {
+                const matchSection = isStrongMatch(product) ? 'match' : 'alternative';
+                if (groupByMatch && matchSection !== renderedMatchSection) {
+                    renderedMatchSection = matchSection;
+                    const sectionHeading = document.createElement('div');
+                    sectionHeading.className = 'result-match-section col-span-full flex flex-col gap-1 border-b border-slate-200 pb-3 pt-2';
+                    sectionHeading.innerHTML = matchSection === 'match'
+                        ? `<h3 class="text-base font-black text-slate-900">${isUS ? 'Closest matches to your search' : 'Coincidencias más cercanas a tu búsqueda'}</h3><p class="text-xs text-slate-500">${isUS ? 'These listings have the strongest model and variant match.' : 'Estos resultados coinciden mejor con el modelo y sus variantes.'}</p>`
+                        : `<h3 class="text-base font-black text-slate-900">${isUS ? 'Similar alternatives' : 'Alternativas similares'}</h3><p class="text-xs text-slate-500">${isUS ? 'Check model and configuration details before buying.' : 'Confirma el modelo y la configuración antes de comprar.'}</p>`;
+                    resultsContainer.appendChild(sectionHeading);
+                }
                 const imageState = buildImageRenderState(product, isUS);
                 const normalizedTitle = imageState.title;
                 const shippingSource = product.shippingText || product.shippingLabel || product.deliveryText || product.deliveryLabel || product.couponDetails || '';
@@ -6929,7 +7120,10 @@ async function initApp() {
                     }
                 }
 
-                const isBestPrice = minPrice && precioNumerico === minPrice && precioNumerico > 0;
+                const productCurrency = String(product.currency || product.currencyCode || '').toUpperCase();
+                const productCountry = String(product.countryCode || '').toUpperCase();
+                const marketGroup = cheapestByMarket.get(`${productCountry}:${productCurrency}`);
+                const isBestPrice = /^[A-Z]{3}$/.test(productCurrency) && marketGroup?.count > 1 && precioNumerico > 0 && precioNumerico === marketGroup.min;
                 const buyTimingBadgeHtml = (index === 0 && buyTimingPrediction) 
                     ? getBuyTimingBadgeHtml(buyTimingPrediction, isUS) 
                     : '';
@@ -6943,9 +7137,9 @@ async function initApp() {
                 
                 const heartColor = isAlreadyFav ? 'text-red-500' : 'text-slate-300';
                 const tiendaLower = (product.tienda || product.fuente || '').toLowerCase();
-                let preferredClickTarget = product.urlMonetizada || product.urlOriginal || '';
+                let preferredClickTarget = safeExternalUrl(product.urlMonetizada || product.urlOriginal || '');
                 if (preferredClickTarget.includes('google.com') && product.urlOriginal && !product.urlOriginal.includes('google.com')) {
-                    preferredClickTarget = product.urlOriginal;
+                    preferredClickTarget = safeExternalUrl(product.urlOriginal);
                 }
                 const hasPriceHistory = Array.isArray(product.priceTrend?.history) && product.priceTrend.history.length > 0;
 
@@ -7127,7 +7321,7 @@ async function initApp() {
                             </div>`;
                         } else {
                             couponHtml = `
-                            <div class="mt-2 w-full p-2.5 bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200 rounded-xl relative overflow-hidden group/upsell cursor-pointer hover:shadow-sm" onclick="event.preventDefault(); event.stopPropagation(); const btn = document.getElementById('stripe-checkout-btn') || document.querySelector('a[href*=\'buy.stripe.com\']'); if(btn) btn.click();">
+                            <div class="mt-2 w-full p-2.5 bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200 rounded-xl relative overflow-hidden group/upsell cursor-pointer hover:shadow-sm" onclick="event.preventDefault(); event.stopPropagation(); const btn = document.getElementById('stripe-checkout-btn'); if(btn) btn.click();">
                                 <div class="absolute inset-0 border-2 border-dashed border-amber-300/50 rounded-xl pointer-events-none"></div>
                                 <div class="flex items-center justify-between relative z-10">
                                     <div class="flex flex-col w-full relative">
@@ -7193,21 +7387,6 @@ async function initApp() {
                     ? '<span class="text-[9px] font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded-full ring-1 ring-rose-200">C2C</span>'
                     : '';
                 
-                // Data freshness badge
-                const dataAge = Number(product.dataAgeMinutes || 0);
-                let freshnessBadgeHtml = '';
-                if (!isLocal && precioNumerico > 0) {
-                    if (dataAge < 60) {
-                        freshnessBadgeHtml = `<span class="text-[9px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full ring-1 ring-emerald-200" title="${isUS ? 'Verified minutes ago' : 'Verificado hace minutos'}">✓ ${isUS ? 'FRESH' : 'FRESCO'}</span>`;
-                    } else if (dataAge >= 60 && dataAge < 240) {
-                        const hours = Math.round(dataAge / 60);
-                        freshnessBadgeHtml = `<span class="text-[9px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full ring-1 ring-amber-200" title="${isUS ? `Verified ${hours}h ago` : `Verificado hace ${hours}h`}">⏱ ${hours}h</span>`;
-                    } else if (dataAge >= 240) {
-                        const hours = Math.round(dataAge / 60);
-                        freshnessBadgeHtml = `<span class="text-[9px] font-bold text-orange-700 bg-orange-50 px-2 py-0.5 rounded-full ring-1 ring-orange-200" title="${isUS ? 'Price may have changed' : 'Precio puede haber cambiado'}">⚠️ ${hours}h</span>`;
-                    }
-                }
-                
                 // Price confidence warning
                 const priceConfidence = Number(product.priceConfidence || 0);
                 const priceNeedsVerification = Boolean(product.priceNeedsVerification);
@@ -7234,20 +7413,51 @@ async function initApp() {
                 const verifiedPriceBadgeHtml = verifiedDeltaLabel
                     ? `<div class="mt-2 inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-lg ring-1 ring-emerald-200 shadow-sm">✅ <span>${verifiedDeltaLabel}</span></div>`
                     : '';
+                const trackedObservations = Array.isArray(product.priceTrend?.history)
+                    ? product.priceTrend.history.filter(point => Number(point?.price) > 0).length
+                    : 0;
+                const verdictStats = product.dealVerdict?.stats || null;
+                let decisionInsight = isUS
+                    ? 'Not enough tracked price history to judge this listing yet.'
+                    : 'Aún no hay suficiente historial para evaluar esta oferta.';
+                let decisionTone = 'border-slate-200 bg-slate-50 text-slate-700';
+                if (product.dealVerdict?.status === 'real_deal' && Number.isFinite(verdictStats?.belowAveragePct)) {
+                    decisionInsight = isUS
+                        ? `${verdictStats.belowAveragePct}% below Lumu’s tracked average · ${trackedObservations} observations`
+                        : `${verdictStats.belowAveragePct}% por debajo del promedio rastreado · ${trackedObservations} observaciones`;
+                    decisionTone = 'border-emerald-200 bg-emerald-50 text-emerald-800';
+                } else if (product.dealVerdict?.status === 'suspicious_discount') {
+                    decisionInsight = isUS
+                        ? 'The advertised discount differs from recent tracked prices. Check the store price.'
+                        : 'El descuento anunciado difiere de los precios recientes. Confirma el precio en la tienda.';
+                    decisionTone = 'border-amber-200 bg-amber-50 text-amber-900';
+                } else if (product.dealVerdict?.status === 'normal_price' && trackedObservations > 0) {
+                    decisionInsight = isUS
+                        ? `Within Lumu’s tracked range · ${trackedObservations} observations`
+                        : `Dentro del rango rastreado por Lumu · ${trackedObservations} observaciones`;
+                } else if (priceNeedsVerification || priceConfidence < 0.6) {
+                    decisionInsight = isUS
+                        ? 'Price needs verification at the store before you decide.'
+                        : 'Confirma el precio en la tienda antes de decidir.';
+                    decisionTone = 'border-amber-200 bg-amber-50 text-amber-900';
+                }
+                const decisionCardHtml = !isLocal && precioNumerico > 0
+                    ? `<div class="mt-2 rounded-xl border px-3 py-2 ${decisionTone}"><p class="text-[10px] font-black uppercase tracking-wider">${isUS ? 'Lumu’s read' : 'Lectura de Lumu'}</p><p class="mt-0.5 text-xs leading-relaxed">${sanitize(decisionInsight)}</p><p class="mt-1 text-[11px] opacity-80">${isUS ? 'Shipping and taxes are not confirmed.' : 'Envío e impuestos sin confirmar.'}</p></div>`
+                    : '';
                 const shippingBadgeHtml = localizedShippingText && !/coupon available|cup[oó]n disponible/i.test(localizedShippingText)
                     ? `<div class="text-[11px] text-emerald-600 font-bold bg-emerald-50 w-fit px-2 py-0.5 rounded-md mt-2 tracking-wide">${sanitize(localizedShippingText)}</div>`
                     : '';
                 const productAlt = sanitize(normalizedTitle || (isUS ? 'Product' : 'Producto')) + ' - ' + sanitize(product.tienda || (isUS ? 'Store' : 'Tienda'));
                 card.innerHTML = `
                 ${priceDropBadge}
-                <div class="card-open-area w-full bg-gradient-to-b from-slate-50 to-white border-b border-slate-100 flex-shrink-0 h-32 sm:h-40 md:h-52 flex items-center justify-center p-3 md:p-4 relative overflow-hidden group-hover:bg-emerald-50/20 transition-colors cursor-pointer" data-target-url="${preferredClickTarget}">
-                    <img src="${imageState.finalImgUrl}" alt="${productAlt}" loading="lazy" referrerpolicy="no-referrer" data-fallback-src="${imageState.fallbackImgUrl}" class="w-full h-full object-contain group-hover:scale-105 transition-transform duration-500 ease-out ${imageState.hasProductImage ? '' : 'opacity-95'}" onerror="this.onerror=null; this.src=this.dataset.fallbackSrc;">
+                <div class="card-open-area w-full bg-gradient-to-b from-slate-50 to-white border-b border-slate-100 flex-shrink-0 h-32 sm:h-40 md:h-52 flex items-center justify-center p-3 md:p-4 relative overflow-hidden group-hover:bg-emerald-50/20 transition-colors cursor-pointer" data-target-url="${sanitize(preferredClickTarget)}">
+                    <img src="${sanitize(imageState.finalImgUrl)}" alt="${productAlt}" loading="lazy" referrerpolicy="no-referrer" data-fallback-src="${sanitize(imageState.fallbackImgUrl)}" class="w-full h-full object-contain group-hover:scale-105 transition-transform duration-500 ease-out ${imageState.hasProductImage ? '' : 'opacity-95'}" onerror="this.onerror=null; this.src=this.dataset.fallbackSrc;">
                     ${imageState.hasProductImage ? '' : `<div class="absolute left-3 bottom-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/90 border border-slate-200 text-[10px] font-bold text-slate-500 shadow-sm">${sanitize(product.tienda || (isUS ? 'Store' : 'Tienda'))}</div>`}
                     <button class="btn-favorite absolute top-2 right-2 p-2 bg-white/80 dark:bg-slate-800/80 backdrop-blur rounded-full ${heartColor} hover:text-red-500 hover:bg-white dark:hover:bg-slate-800 shadow-sm transition-all z-20 hover:scale-110">
                         <svg class="w-5 h-5 drop-shadow-sm" fill="currentColor" viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
                     </button>
                     ${!isLocal ? `
-                    <button class="btn-compare absolute top-2 left-2 p-2 bg-white/80 dark:bg-slate-800/80 backdrop-blur rounded-full ${_compareProducts.some(cp => (cp.urlMonetizada || cp.urlOriginal) === (product.urlMonetizada || product.urlOriginal)) ? 'text-emerald-600 bg-emerald-100' : 'text-slate-400'} hover:text-emerald-600 hover:bg-white dark:hover:bg-slate-800 shadow-sm transition-all z-20 hover:scale-110" title="${isUS ? 'Compare' : 'Comparar'}" data-compare-url="${product.urlMonetizada || product.urlOriginal}">
+                    <button class="btn-compare absolute top-2 left-2 p-2 bg-white/80 dark:bg-slate-800/80 backdrop-blur rounded-full ${_compareProducts.some(cp => (cp.urlMonetizada || cp.urlOriginal) === (product.urlMonetizada || product.urlOriginal)) ? 'text-emerald-600 bg-emerald-100' : 'text-slate-400'} hover:text-emerald-600 hover:bg-white dark:hover:bg-slate-800 shadow-sm transition-all z-20 hover:scale-110" title="${isUS ? 'Compare' : 'Comparar'}" data-compare-url="${sanitize(safeExternalUrl(product.urlMonetizada || product.urlOriginal))}">
                         <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
                     </button>` : ''}
                 </div>
@@ -7263,7 +7473,6 @@ async function initApp() {
                             ${rankingBadgeHtml}
                             ${isBestPrice ? `<span class="text-[9px] font-bold text-white bg-gradient-to-r from-emerald-500 to-teal-500 px-2 py-0.5 rounded-full ring-2 ring-emerald-200 shadow-sm animate-pulse">💰 ${isUS ? 'LOWEST LISTED PRICE' : 'MENOR PRECIO LISTADO'}</span>` : ''}
                             ${product.isLocalStore ? `<span class="text-[9px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full ring-1 ring-emerald-200">📍 ${isUS ? 'LOCAL' : 'LOCAL'}</span>` : ''}
-                            ${freshnessBadgeHtml}
                             ${priceWarningHtml}
                             ${regionBadgeHtml}
                             ${verificationBadgeHtml}
@@ -7277,6 +7486,7 @@ async function initApp() {
                     <h3 class="text-sm md:text-[15px] font-extrabold text-slate-900 dark:text-slate-100 leading-snug line-clamp-3 min-h-[3.1rem] md:min-h-[3.5rem] mb-2 group-hover:text-emerald-700 dark:group-hover:text-emerald-400 transition-colors" title="${sanitize(normalizedTitle)}">
                         ${sanitize(normalizedTitle)}
                     </h3>
+                    ${decisionCardHtml}
                     ${product.isMerchantReference ? `<p class="text-sm font-bold text-slate-600">${isUS ? 'Product page — confirm price at the store' : 'Página del producto — confirma el precio en la tienda'}</p>` : shippingBadgeHtml}
                     ${localDetailHtml}
                     <p class="text-xs text-slate-500 mt-2">${sanitize(product.availabilityEvidence?.state === 'in_stock' ? (isUS ? 'Provider reports stock; confirm at checkout.' : 'La fuente reporta stock; confirma en la tienda.') : (isUS ? 'Availability not confirmed.' : 'Disponibilidad sin confirmar.'))}</p>
@@ -7298,7 +7508,7 @@ async function initApp() {
                         
                         <div class="flex flex-col gap-2 mt-3 w-full">
                             <button class="btn-open-offer w-full bg-primary hover:bg-emerald-600 text-white text-sm font-bold py-3 rounded-xl shadow-lg shadow-emerald-500/20 hover:shadow-xl hover:shadow-emerald-500/25 transition-all transform active:scale-95 flex items-center justify-center gap-2 min-h-[44px]"
-                                    data-target-url="${preferredClickTarget}">
+                                    data-target-url="${sanitize(preferredClickTarget)}">
                                 ${isLocal ? ((product.urlOriginal && product.urlOriginal.includes('maps')) ? (isUS ? 'View in Maps' : 'Ver en Maps') : (isUS ? 'Go to Store' : 'Ir a Tienda')) : (isUS ? 'View Offer' : 'Ver Oferta')}
                                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M14 5l7 7m0 0l-7 7m7-7H3"/></svg>
                             </button>
@@ -7311,7 +7521,7 @@ async function initApp() {
                                         data-alert-price="${precioNumerico}"
                                         data-alert-currency="${sanitize(product.currency || product.currencyCode)}"
                                         data-alert-country="${sanitize(product.countryCode || currentRegion)}"
-                                        data-alert-url="${product.urlMonetizada || product.urlOriginal}"
+                                        data-alert-url="${sanitize(safeExternalUrl(product.urlMonetizada || product.urlOriginal))}"
                                         data-alert-store="${sanitize(product.tienda)}">
                                     <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg>
                                     ${isUS ? 'Alert me' : 'Avisarme'}
@@ -7329,12 +7539,22 @@ async function initApp() {
                             </div>` : ''}
                             
                         </div>
+                        ${!isLocal ? `
+                        <details class="offer-issue-report mt-2 text-xs text-slate-500">
+                            <summary class="inline-flex min-h-[44px] cursor-pointer items-center underline underline-offset-2 hover:text-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600">${isUS ? 'Report an offer issue' : 'Reportar un problema con la oferta'}</summary>
+                            <div class="flex flex-wrap gap-2 pb-1" role="group" aria-label="${isUS ? 'Offer issue type' : 'Tipo de problema'}">
+                                <button type="button" class="btn-report-offer-issue min-h-[44px] rounded-lg border border-slate-200 px-3 hover:bg-amber-50" data-offer-issue="incorrect_price">${isUS ? 'Wrong price' : 'Precio incorrecto'}</button>
+                                <button type="button" class="btn-report-offer-issue min-h-[44px] rounded-lg border border-slate-200 px-3 hover:bg-amber-50" data-offer-issue="unavailable">${isUS ? 'Out of stock' : 'Agotado'}</button>
+                                <button type="button" class="btn-report-offer-issue min-h-[44px] rounded-lg border border-slate-200 px-3 hover:bg-amber-50" data-offer-issue="wrong_variant">${isUS ? 'Wrong variant' : 'Variante equivocada'}</button>
+                            </div>
+                        </details>` : ''}
                     </div>
                 </div>
             `;
 
                 // SEO Schema Markup (Phase 7) - Enhanced with AggregateOffer
-                if (!isLocal && precioNumerico > 0) {
+                const structuredCurrency = String(product.currency || product.currencyCode || '').toUpperCase();
+                if (!isLocal && precioNumerico > 0 && /^[A-Z]{3}$/.test(structuredCurrency)) {
                     const schemaData = {
                         "@context": "https://schema.org/",
                         "@type": "Product",
@@ -7347,7 +7567,7 @@ async function initApp() {
                         "offers": {
                             "@type": "Offer",
                             "url": product.urlMonetizada || product.urlOriginal,
-                            "priceCurrency": getRegionConfig().currency,
+                            "priceCurrency": structuredCurrency,
                             "price": precioNumerico.toString(),
                             "seller": {
                                 "@type": "Organization",
@@ -7365,7 +7585,7 @@ async function initApp() {
                         };
                     }
                     
-                    card.innerHTML += `<script type="application/ld+json">${JSON.stringify(schemaData)}</script>`;
+                    card.innerHTML += `<script type="application/ld+json">${serializeJsonForHtmlScript(schemaData)}</script>`;
                 }
 
                 // Favorite toggle logic (Phase 17+)
@@ -7377,6 +7597,22 @@ async function initApp() {
                 const trackingBase = _buildProductTrackingPayload(product, {
                     position: index,
                     action_context: 'result_card'
+                });
+                card.querySelectorAll('.btn-report-offer-issue').forEach(button => {
+                    button.addEventListener('click', (e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const issue = button.dataset.offerIssue;
+                        _trackEvent('offer_issue', {
+                            ...trackingBase,
+                            feedback_label: issue,
+                            action_context: 'offer_quality_report'
+                        });
+                        const label = button.textContent.trim();
+                        if (typeof showGlobalFeedback === 'function') {
+                            showGlobalFeedback(isUS ? `Thanks, we recorded: ${label}.` : `Gracias, registramos: ${label}.`, 'success');
+                        }
+                    });
                 });
                 const openProductTarget = (target) => {
                     window._lastSearchHadClick = true;
@@ -7428,14 +7664,14 @@ async function initApp() {
                 }
                 if (cardOpenArea) {
                     cardOpenArea.addEventListener('click', (e) => {
-                        if (e.target.closest('button, a, input, textarea, select, label')) {
+                        if (e.target.closest('button, a, input, textarea, select, label, summary, details')) {
                             return;
                         }
                         openProductTarget(cardOpenArea.getAttribute('data-target-url'));
                     });
                 }
                 card.addEventListener('click', (e) => {
-                    if (e.target.closest('button, a, input, textarea, select, label')) {
+                    if (e.target.closest('button, a, input, textarea, select, label, summary, details')) {
                         return;
                     }
                     openProductTarget(card.getAttribute('data-target-url'));
@@ -8253,8 +8489,8 @@ setTimeout(async () => {
         const proofEl = document.getElementById('pricing-social-proof');
         if (proofEl) {
             proofEl.textContent = isEnglishRegion()
-                ? `⭐ Over ${label} prices tracked · 🔒 Secure checkout with Stripe · One search that saves you $20 already paid for the month`
-                : `⭐ Más de ${label} precios rastreados · 🔒 Pago seguro con Stripe · Una búsqueda que te ahorra $400 ya pagó el mes entero`;
+                ? `⭐ Over ${label} prices tracked · 🔒 Secure checkout with Stripe`
+                : `⭐ Más de ${label} precios rastreados · 🔒 Pago seguro con Stripe`;
         }
     } catch (err) {
         console.warn('[Stats] Social proof fetch failed:', err.message);
@@ -8984,13 +9220,9 @@ async function processB2bQueries() {
 
         if (!response.ok) {
             if (data.upgrade_required) {
-                const planValue = 'b2b';
-                const baseB2bUrl = window.stripeB2bPaymentLink || window.stripePaymentLink || '#';
-                const stripeUrl = baseB2bUrl !== '#' ? `${baseB2bUrl}?client_reference_id = ${encodeURIComponent(window.currentUser.id)} ` : '#';
-
                 tbody.innerHTML = `<tr><td colspan="4" class="px-4 py-12 text-center text-amber-600 font-bold bg-amber-50">
                 <p class="mb-4">⚡ ${currentRegion === 'US' ? 'This feature is exclusive to the VIP Reseller Plan.' : 'Esta función es exclusiva del Plan Revendedor VIP.'}</p>
-                <a href="${stripeUrl}" target="_blank" onclick="if(typeof confetti === 'function') confetti({ particleCount: 200, spread: 90, origin: { y: 0.6 } })" class="inline-block bg-amber-500 hover:bg-amber-600 text-white px-6 py-2 rounded-xl transition-all shadow-md">${currentRegion === 'US' ? 'Get the B2B Plan Now' : 'Obtener Plan B2B Ahora'}</a>
+                <button type="button" onclick="startStripeCheckout('b2b')" class="inline-block bg-amber-500 hover:bg-amber-600 text-white px-6 py-2 rounded-xl transition-all shadow-md">${currentRegion === 'US' ? 'Get the B2B Plan' : 'Ver Plan B2B'}</button>
             </td></tr>`;
                 showGlobalFeedback(data.error, 'error');
             } else {
@@ -9790,91 +10022,6 @@ window.startInteractiveTutorial = startInteractiveTutorial;
         lastCheckedCount = count;
     };
 })();
-
-// Psicología de ventas: Banner de búsquedas restantes con urgencia (Escasez artificial)
-function showSearchesRemainingBanner(usedCount, dailyLimit, vipUrl) {
-    const remaining = Math.max(0, dailyLimit - usedCount);
-    const existingBanner = document.getElementById('searches-remaining-banner');
-    if (existingBanner) existingBanner.remove();
-
-    // Solo mostrar desde la 2da búsqueda en adelante
-    if (usedCount < 2) return;
-
-    const isES = (typeof currentRegion === 'undefined' || currentRegion !== 'US');
-    const banner = document.createElement('div');
-    banner.id = 'searches-remaining-banner';
-    banner.style.cssText = 'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:9000;max-width:480px;width:calc(100% - 32px);animation:slideUpFadeIn 0.4s ease-out';
-
-    let bgClass, iconHTML, messageHTML, urgencyClass;
-    if (remaining >= 3) {
-        bgClass = 'bg-white border border-slate-200 shadow-xl';
-        iconHTML = '🔍';
-        urgencyClass = 'text-slate-700';
-        messageHTML = isES
-            ? `Te quedan <strong class="text-emerald-600">${remaining} búsquedas</strong> gratis hoy.`
-            : `You have <strong class="text-emerald-600">${remaining} searches</strong> left today.`;
-    } else if (remaining === 2) {
-        bgClass = 'bg-amber-50 border border-amber-200 shadow-xl';
-        iconHTML = '⚠️';
-        urgencyClass = 'text-amber-800';
-        messageHTML = isES
-            ? `Solo <strong class="text-amber-700">2 búsquedas</strong> gratis restantes hoy. Pásate a VIP para buscar sin límite.`
-            : `Only <strong class="text-amber-700">2 free searches</strong> left today. Go VIP for unlimited searches.`;
-    } else if (remaining === 1) {
-        bgClass = 'bg-orange-50 border border-orange-300 shadow-xl';
-        iconHTML = '🔥';
-        urgencyClass = 'text-orange-800';
-        messageHTML = isES
-            ? `¡<strong class="text-orange-700">Última búsqueda gratis</strong> del día! Mañana se reinicia o pásate a VIP.`
-            : `<strong class="text-orange-700">Last free search</strong> of the day! Resets tomorrow or go VIP.`;
-    } else {
-        bgClass = 'bg-rose-50 border border-rose-300 shadow-xl';
-        iconHTML = '🚫';
-        urgencyClass = 'text-rose-800';
-        messageHTML = isES
-            ? `<strong class="text-rose-700">Agotaste tus búsquedas de hoy.</strong> Crea cuenta gratis o pásate a VIP.`
-            : `<strong class="text-rose-700">Daily searches exhausted.</strong> Create free account or go VIP.`;
-    }
-
-    const vipSafeUrl = (vipUrl && vipUrl !== '#') ? vipUrl : '/precios.html';
-    const ctaLabel = isES ? 'Quiero VIP →' : 'Go VIP →';
-    const dismissLabel = isES ? '✕' : '✕';
-
-    banner.innerHTML = `
-        <div class="rounded-2xl ${bgClass} px-4 py-3 flex items-center gap-3">
-            <span class="text-xl flex-shrink-0">${iconHTML}</span>
-            <p class="${urgencyClass} text-sm font-medium flex-grow leading-snug">${messageHTML}</p>
-            <a href="${vipSafeUrl}" target="_blank"
-               class="flex-shrink-0 bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-black px-3 py-1.5 rounded-xl transition-colors whitespace-nowrap shadow-sm">
-               ${ctaLabel}
-            </a>
-            <button onclick="this.closest('#searches-remaining-banner').remove()"
-                    class="flex-shrink-0 text-slate-400 hover:text-slate-600 font-bold text-base leading-none">
-                ${dismissLabel}
-            </button>
-        </div>
-    `;
-
-    // Agregar keyframe si no existe
-    if (!document.getElementById('slide-up-style')) {
-        const style = document.createElement('style');
-        style.id = 'slide-up-style';
-        style.textContent = '@keyframes slideUpFadeIn{from{opacity:0;transform:translate(-50%,20px)}to{opacity:1;transform:translate(-50%,0)}}';
-        document.head.appendChild(style);
-    }
-
-    document.body.appendChild(banner);
-
-    // Auto-dismiss después de 8 segundos
-    setTimeout(() => {
-        if (banner.parentNode) {
-            banner.style.animation = 'none';
-            banner.style.opacity = '0';
-            banner.style.transition = 'opacity 0.4s ease';
-            setTimeout(() => banner.remove(), 400);
-        }
-    }, 8000);
-}
 
 // Nudge de inactividad: aparece si el usuario lleva 90s sin buscar (solo anónimos)
 (function initInactivityNudge() {

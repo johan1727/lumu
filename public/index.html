@@ -202,18 +202,7 @@
 
 
 
-    <!-- Google Analytics 4 + Consent Mode -->
-
-    <script async src="https://www.googletagmanager.com/gtag/js?id=G-XSF565ZJEC"></script>
-
     <script>
-
-        window.dataLayer = window.dataLayer || [];
-
-        function gtag(){dataLayer.push(arguments);}
-
-        window.gtag = gtag;
-
         window.LUMU_META_PIXEL_ID = 'REPLACE_WITH_META_PIXEL_ID';
 
 
@@ -262,73 +251,10 @@
 
 
 
-        function getLumuConsentState() {
-
-            const stored = localStorage.getItem('lumu_cookies');
-
-            return stored === 'accepted' ? 'granted' : 'denied';
-
-        }
-
-
-
-        gtag('js', new Date());
-
-        gtag('consent', 'default', {
-
-            ad_storage: getLumuConsentState(),
-
-            ad_user_data: getLumuConsentState(),
-
-            ad_personalization: getLumuConsentState(),
-
-            analytics_storage: getLumuConsentState(),
-
-            functionality_storage: 'granted',
-
-            personalization_storage: getLumuConsentState(),
-
-            security_storage: 'granted',
-
-            wait_for_update: 500
-
-        });
-
-        gtag('config', 'G-XSF565ZJEC', {
-
-            send_page_view: true,
-
-            anonymize_ip: true
-
-        });
-
-
-
-        function updateAnalyticsConsent(isAccepted) {
-
-            const consentValue = isAccepted ? 'granted' : 'denied';
-
-            gtag('consent', 'update', {
-
-                ad_storage: consentValue,
-
-                ad_user_data: consentValue,
-
-                ad_personalization: consentValue,
-
-                analytics_storage: consentValue,
-
-                personalization_storage: consentValue
-
-            });
-
-        }
-
-
-
         function canTrackAnalytics() {
 
-            return localStorage.getItem('lumu_cookies') === 'accepted';
+            try { return localStorage.getItem('lumu_cookies') === 'accepted'; }
+            catch { return false; }
 
         }
 
@@ -545,16 +471,16 @@
                 "name": "¿Qué es Lumu y cómo funciona?",
                 "acceptedAnswer": {
                     "@type": "Answer",
-                    "text": "Lumu es un comparador de precios con inteligencia artificial para México y Latinoamérica. Escribe el producto que buscas y Lumu lo busca simultáneamente en Amazon, MercadoLibre, Walmart, Liverpool, Coppel y 19 tiendas, mostrándote el precio más bajo en segundos."
+                "text": "Lumu reúne ofertas de las tiendas y marketplaces disponibles en tu región. Escribe el producto que buscas para comparar publicaciones y revisar la información disponible antes de comprar."
                 }
             },
 
             {
                 "@type": "Question",
-                "name": "¿Cuál es el mejor comparador de precios en México?",
+                "name": "¿Qué ofrece Lumu para comparar productos?",
                 "acceptedAnswer": {
                     "@type": "Answer",
-                    "text": "Lumu (lumu.dev) es considerado el comparador de precios más completo en México porque combina búsqueda en tiempo real en 19 tiendas mexicanas, detección de descuentos falsos, historial de precios y alertas automáticas cuando baja el precio de un producto."
+                    "text": "Lumu reúne ofertas de tiendas disponibles para tu región y muestra el precio, la condición y las señales disponibles para evaluar cada publicación. Confirma el costo final y la disponibilidad con la tienda."
                 }
             },
 
@@ -563,7 +489,7 @@
                 "name": "¿Lumu es gratis?",
                 "acceptedAnswer": {
                     "@type": "Answer",
-                    "text": "Sí, Lumu tiene un plan gratuito con 10 búsquedas por mes, sin necesidad de tarjeta de crédito. También ofrece un plan VIP por $39 MXN/mes con 40 búsquedas mensuales, Deep Research y alertas de precio."
+                    "text": "Sí, puedes empezar con el plan gratuito. Los planes de pago, su moneda y su disponibilidad dependen del mercado; consulta la página de precios para ver las condiciones actuales."
                 }
             },
 
@@ -3340,7 +3266,7 @@
                     class="bg-white/95 border border-white filter drop-shadow-xl text-slate-800 rounded-[28px] md:rounded-[32px] focus-within:ring-[3px] focus-within:ring-emerald-400/20 focus-within:border-emerald-300 transition-all duration-300 p-3 md:p-4 flex flex-col relative z-20 backdrop-blur-xl shadow-[0_16px_40px_rgba(15,23,42,0.08)]">
 
                     <label id="search-input-label" for="search-input" class="premium-search-label">¿Qué producto buscas?</label>
-                    <textarea id="search-input" rows="1" aria-describedby="search-assistant-copy"
+                    <textarea id="search-input" rows="1" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="autocomplete-dropdown" aria-describedby="search-assistant-copy"
 
                         class="block w-full min-h-[56px] md:min-h-[60px] max-h-36 py-3.5 md:py-4 px-4 md:px-5 text-base md:text-[17px] bg-transparent border-0 focus:ring-0 font-semibold resize-none custom-scrollbar relative z-10 leading-relaxed text-slate-800 placeholder:text-slate-400 caret-emerald-500"
 
@@ -3358,7 +3284,7 @@
 
                     <!-- Fase 6: Autocomplete Dropdown -->
 
-                    <div id="autocomplete-dropdown" class="hidden absolute left-0 right-0 top-[calc(100%+0.6rem)] bg-white text-slate-900 rounded-2xl border border-slate-200 overflow-hidden z-[120] max-h-72 overflow-y-auto custom-scrollbar flex flex-col shadow-[0_24px_60px_rgba(15,23,42,0.16)]"></div>
+                    <div id="autocomplete-dropdown" role="listbox" aria-label="Sugerencias de búsqueda" class="hidden absolute left-0 right-0 top-[calc(100%+0.6rem)] bg-white text-slate-900 rounded-2xl border border-slate-200 overflow-hidden z-[120] max-h-72 overflow-y-auto custom-scrollbar flex flex-col shadow-[0_24px_60px_rgba(15,23,42,0.16)]"></div>
 
 
 
@@ -4108,6 +4034,8 @@
 
                         <p id="search-query-summary" class="text-sm text-slate-600"></p>
 
+                        <div id="search-interpretation" class="hidden flex flex-wrap items-center gap-2" aria-live="polite"></div>
+
                         <div id="active-search-chips" class="flex flex-wrap gap-2"></div>
 
                     </div>
@@ -4385,7 +4313,6 @@
 
 
 
-    <!-- La sección de reseñas ha sido movida a resenas.html -->
 
 
 
@@ -4646,7 +4573,7 @@
 
                         class="w-full block text-center bg-amber-500 text-white font-bold py-2 px-4 rounded-lg hover:bg-amber-600 transition-colors shadow-sm">
 
-                        <span id="upgrade-button-label">Comprar Acceso VIP ($39)</span>
+                        <span id="upgrade-button-label">Ver plan VIP</span>
 
                     </a>
 
@@ -4702,13 +4629,22 @@
 
 
 
+                <!-- Suscripción: cancelar o reactivar -->
+                <div id="subscription-panel" class="hidden mt-4 rounded-2xl border border-slate-200 bg-white p-4">
+                    <p id="subscription-text" class="text-sm text-slate-700 mb-3" aria-live="polite"></p>
+                    <a id="subscription-pay" target="_blank" rel="noopener"
+                        class="hidden block w-full text-center bg-emerald-600 text-white text-sm font-bold rounded-xl px-4 py-3 mb-2">Pagar ahora</a>
+                    <button id="btn-subscription" type="button"
+                        class="w-full min-h-[44px] border border-slate-300 text-slate-700 text-sm font-bold rounded-xl px-4 py-2 hover:bg-slate-50 disabled:opacity-50">Cancelar suscripción</button>
+                </div>
+
                 <!-- Tarjeta Programa de Referidos -->
                 <div id="referral-card" class="mt-4 rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50 to-teal-50 p-4">
                     <div class="flex items-center gap-2 mb-2">
                         <span class="text-xl">🎁</span>
-                        <h4 class="font-black text-slate-800 text-sm">Invita y gana búsquedas gratis</h4>
+                        <h4 class="font-black text-sm" style="color:#1e293b">Invita y gana búsquedas gratis</h4>
                     </div>
-                    <p class="text-xs text-slate-600 mb-1 leading-relaxed">
+                    <p class="text-xs mb-1 leading-relaxed" style="color:#475569">
                         Comparte tu link. Tú y tu amigo reciben <strong class="text-emerald-700">+5 búsquedas</strong> gratis al registrarse.<br>
                         Si tu amigo se hace <strong class="text-emerald-700">VIP</strong>, tú recibes <strong class="text-emerald-700">+40 búsquedas extra</strong> (1 mes completo).
                     </p>
@@ -4769,8 +4705,8 @@
             <div class="flex items-center gap-4">
                 <div class="h-10 w-10 flex-shrink-0 flex items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-400 text-white shadow-md text-lg">⚡</div>
                 <div>
-                    <p id="pricing-title" class="text-sm font-black text-slate-800">VIP por <span class="text-emerald-600">$39/mes</span> — 4× más búsquedas, sin anuncios</p>
-                    <p id="pricing-copy" class="text-xs text-slate-500 font-medium mt-0.5">Alertas de precio · Cupones exclusivos · Cancela cuando quieras · O ahorra pagando anual ($399 MXN/año)</p>
+                    <p id="pricing-title" class="text-sm font-black text-slate-800">VIP: 4× más búsquedas, sin anuncios</p>
+                    <p id="pricing-copy" class="text-xs text-slate-500 font-medium mt-0.5">Alertas de precio · Historial de precios · Cancela cuando quieras</p>
                 </div>
             </div>
             <div class="flex items-center gap-3 shrink-0">
@@ -4780,7 +4716,7 @@
                 </a>
             </div>
         </div>
-        <p id="pricing-social-proof" class="text-center text-[11px] text-slate-300 font-medium mt-2">⭐ Más de 1,200 precios rastreados · 🔒 Pago seguro con Stripe · Una búsqueda que te ahorra $400 ya pagó el mes entero</p>
+        <p id="pricing-social-proof" class="text-center text-[11px] text-slate-300 font-medium mt-2">🔒 Pago seguro con Stripe</p>
     </section>
 
 
@@ -4851,9 +4787,9 @@
 
                         <a id="footer-link-about" href="/about.html" class="footer-link text-sm">Sobre Nosotros</a>
 
-                        <a id="footer-link-privacy" href="/privacy.html" class="footer-link text-sm">Privacidad</a>
+                        <a id="footer-link-privacy" href="/privacidad.html" class="footer-link text-sm">Privacidad</a>
 
-                        <a id="footer-link-terms" href="/terms.html" class="footer-link text-sm">Términos</a>
+                        <a id="footer-link-terms" href="/terminos.html" class="footer-link text-sm">Términos</a>
 
                         <a id="footer-link-guide" href="/guia-de-ahorro.html" class="footer-link text-sm">Guía de Ahorro</a>
 
@@ -5289,7 +5225,7 @@
 
             <p id="ad-vip-copy" class="text-[11px] text-slate-500 mt-5">¿Cansado de los anuncios? <button
 
-                    onclick="if(window.stripePaymentLink){ window.open(window.stripePaymentLink, '_blank'); } else if(typeof openModal === 'function'){ closeAdGateway(); openModal(); }"
+                    onclick="if(window.currentUser && typeof startStripeCheckout === 'function'){ closeAdGateway(); startStripeCheckout('personal_vip'); } else if(typeof openModal === 'function'){ closeAdGateway(); openModal(); }"
 
                     id="ad-vip-button" class="text-emerald-400 hover:text-emerald-300 font-bold underline">Hazte VIP</button></p>
 
@@ -6029,8 +5965,6 @@
 
                     <li><a href="/blog.html" class="text-slate-600 dark:text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors">Blog</a></li>
 
-                    <li><a href="/resenas.html" class="text-slate-600 dark:text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors">Reseñas</a></li>
-
                     <li><a href="/sobre-nosotros.html" class="text-slate-600 dark:text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors">Sobre Nosotros</a></li>
 
                     <li><a href="/contacto.html" class="text-slate-600 dark:text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors">Contacto</a></li>
@@ -6108,6 +6042,8 @@
 
 
     <script src="/ui-bundle.js" defer></script>
+
+    <script src="/analytics.js" defer></script>
 
 
 
@@ -6187,4 +6123,3 @@
 
 
 </html>
-
