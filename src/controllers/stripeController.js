@@ -3,26 +3,76 @@ const supabase = require('../config/supabase');
 
 const stripe = process.env.STRIPE_SECRET_KEY ? require('stripe')(process.env.STRIPE_SECRET_KEY) : null;
 
-// Live price IDs verificados contra la cuenta Stripe "Consiguemelo AILumu" (2026-06-12).
-// Los hardcodeados anteriores (..E8s9f9Vj9D..) eran de OTRA cuenta y no existían aquí:
-// si faltaba la env var, el checkout fallaba con "No such price". Las env vars
-// STRIPE_*_PRICE_ID siguen teniendo prioridad si están definidas.
-//   personal_vip         $39 MXN/mes    → "Consíguemelo VIP"
-//   personal_vip_annual  $399 MXN/año   → "Consíguemelo VIP ANUAL"
-//   b2b                  $199 MXN/mes   → "Consíguemelo Mayorista VIP"
-//   b2b_annual           $1,999 MXN/año → "Consíguemelo Mayorista VIP ANUAL"
-const PLAN_PRICE_ID_MAP = {
-    b2b_annual: process.env.STRIPE_B2B_ANNUAL_PRICE_ID || 'price_1TEGeh1H4K5iuzsCVDKHlDXc',
-    b2b: process.env.STRIPE_B2B_PRICE_ID || 'price_1T6PsM1H4K5iuzsCyYtywDPG',
-    personal_vip_annual: process.env.STRIPE_VIP_ANNUAL_PRICE_ID || 'price_1TEGf71H4K5iuzsCFMZMnkmR',
-    personal_vip: process.env.STRIPE_VIP_PRICE_ID || 'price_1T6HHr1H4K5iuzsCFhQKxf7R'
+// MX uses the live Stripe prices already configured for the product. US prices
+// are deliberately opt-in: never show or charge a Mexican peso price there.
+const PLAN_PRICE_IDS_BY_COUNTRY = {
+    MX: {
+        b2b_annual: process.env.STRIPE_B2B_ANNUAL_PRICE_ID || 'price_1TEGeh1H4K5iuzsCVDKHlDXc',
+        b2b: process.env.STRIPE_B2B_PRICE_ID || 'price_1T6PsM1H4K5iuzsCyYtywDPG',
+        personal_vip_annual: process.env.STRIPE_VIP_ANNUAL_PRICE_ID || 'price_1TEGf71H4K5iuzsCFMZMnkmR',
+        personal_vip: process.env.STRIPE_VIP_PRICE_ID || 'price_1T6HHr1H4K5iuzsCFhQKxf7R'
+    },
+    US: {
+        personal_vip: process.env.STRIPE_US_VIP_PRICE_ID || '',
+        personal_vip_annual: process.env.STRIPE_US_VIP_ANNUAL_PRICE_ID || '',
+        b2b: process.env.STRIPE_US_B2B_PRICE_ID || '',
+        b2b_annual: process.env.STRIPE_US_B2B_ANNUAL_PRICE_ID || ''
+    }
 };
 
-// Mapa inverso (priceId → plan) derivado del directo para que el webhook y el
-// checkout nunca se desincronicen aunque se sobreescriban las env vars.
 const STRIPE_PRICE_PLAN_MAP = Object.fromEntries(
-    Object.entries(PLAN_PRICE_ID_MAP).map(([plan, priceId]) => [priceId, plan])
+    Object.entries(PLAN_PRICE_IDS_BY_COUNTRY).flatMap(([country, prices]) =>
+        Object.entries(prices).filter(([, priceId]) => priceId).map(([plan, priceId]) => [priceId, { plan, country }])
+    )
 );
+const PRICE_CATALOG_TTL_MS = 5 * 60 * 1000;
+const priceCatalogCache = new Map();
+
+function normalizeCountryCode(country) {
+    const code = String(country || 'MX').trim().toUpperCase();
+    return code === 'US' ? 'US' : 'MX';
+}
+
+function isValidRecurringPrice(price, countryCode, plan) {
+    const expectedCurrency = countryCode === 'US' ? 'usd' : 'mxn';
+    const expectedInterval = plan.endsWith('_annual') ? 'year' : 'month';
+    return Boolean(price?.active)
+        && price.currency === expectedCurrency
+        && Number.isInteger(price.unit_amount)
+        && price.unit_amount > 0
+        && price.recurring?.interval === expectedInterval
+        && (price.recurring.interval_count || 1) === 1;
+}
+
+async function getPublicPriceCatalog(country) {
+    const countryCode = normalizeCountryCode(country);
+    const cached = priceCatalogCache.get(countryCode);
+    if (cached && cached.expiresAt > Date.now()) return cached.value;
+
+    const entries = Object.entries(PLAN_PRICE_IDS_BY_COUNTRY[countryCode]);
+    const prices = await Promise.all(entries.map(async ([plan, priceId]) => {
+        if (!priceId || !stripe) return [plan, null];
+        try {
+            const price = await stripe.prices.retrieve(priceId);
+            if (!isValidRecurringPrice(price, countryCode, plan)) {
+                return [plan, null];
+            }
+            return [plan, {
+                amount: price.unit_amount,
+                currency: price.currency.toUpperCase(),
+                interval: price.recurring.interval,
+                intervalCount: price.recurring.interval_count || 1
+            }];
+        } catch (error) {
+            console.warn(`[Stripe] No se pudo cargar precio ${countryCode}/${plan}:`, error.message);
+            return [plan, null];
+        }
+    }));
+
+    const value = Object.fromEntries(prices);
+    priceCatalogCache.set(countryCode, { value, expiresAt: Date.now() + PRICE_CATALOG_TTL_MS });
+    return value;
+}
 
 // FIX #1: Helper que lanza si Supabase devuelve error en operaciones críticas
 function assertNoSupabaseError(error, context) {
@@ -38,7 +88,7 @@ async function resolvePlanFromSession(session) {
     try {
         const items = await stripe.checkout.sessions.listLineItems(session.id, { limit: 10 });
         const activePriceId = items?.data?.[0]?.price?.id || '';
-        return STRIPE_PRICE_PLAN_MAP[activePriceId] || 'personal_vip';
+        return STRIPE_PRICE_PLAN_MAP[activePriceId]?.plan || 'personal_vip';
     } catch (error) {
         console.error('[Stripe] Error resolviendo plan desde line items:', error.message);
         return 'personal_vip';
@@ -62,8 +112,20 @@ function normalizeRequestedPlan(plan = '') {
     const normalized = String(plan || '').trim().toLowerCase();
     if (normalized === 'vip') return 'personal_vip';
     if (normalized === 'vip_annual') return 'personal_vip_annual';
-    return PLAN_PRICE_ID_MAP[normalized] ? normalized : null;
+    return ['personal_vip', 'personal_vip_annual', 'b2b', 'b2b_annual'].includes(normalized) ? normalized : null;
 }
+
+exports.getPublicPlanPrices = async (req, res) => {
+    const country = normalizeCountryCode(req.query.country);
+    try {
+        const plans = await getPublicPriceCatalog(country);
+        res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300');
+        return res.json({ country, plans });
+    } catch (error) {
+        console.error('[Stripe] Error cargando catálogo público:', error.message);
+        return res.status(503).json({ country, plans: {}, error: 'Precios temporalmente no disponibles.' });
+    }
+};
 
 async function trackPurchaseEvent({ userId = null, session, plan }) {
     if (!supabase || !session) return;
@@ -116,6 +178,79 @@ async function hasOtherActiveSubscription(userId, excludeStripeSubId) {
     return (data?.length || 0) > 0;
 }
 
+// Latest Stripe subscription that still grants access. Stripe is the source of
+// truth for the cancellation flag, so the profile never shows a stale state.
+async function findLiveSubscription(userId) {
+    const { data, error } = await supabase
+        .from('subscriptions')
+        .select('stripe_subscription_id, created_at')
+        .eq('user_id', userId)
+        .in('status', ['active', 'trialing', 'past_due'])
+        .order('created_at', { ascending: false })
+        .limit(10);
+    assertNoSupabaseError(error, 'live subscription lookup');
+
+    const live = [];
+    for (const row of data || []) {
+        if (!row.stripe_subscription_id) continue;
+        let sub;
+        try {
+            sub = await stripe.subscriptions.retrieve(row.stripe_subscription_id);
+        } catch (stripeError) {
+            if (stripeError?.code === 'resource_missing') continue;
+            throw stripeError;
+        }
+        if (['active', 'trialing', 'past_due'].includes(sub.status)) live.push(sub);
+    }
+    // One that will renew matters more than one that is already ending.
+    return live.find(sub => !sub.cancel_at_period_end) || live[0] || null;
+}
+
+function describeSubscription(sub) {
+    if (!sub) return { active: false };
+    // Newer Stripe API versions report the period on the subscription item.
+    const periodEnd = sub.current_period_end || sub.items?.data?.[0]?.current_period_end || null;
+    return {
+        active: true,
+        cancelAtPeriodEnd: Boolean(sub.cancel_at_period_end),
+        currentPeriodEnd: periodEnd ? new Date(periodEnd * 1000).toISOString() : null
+    };
+}
+
+exports.getSubscription = async (req, res) => {
+    if (!stripe || !supabase) return res.status(503).json({ error: 'Suscripciones temporalmente no disponibles.' });
+    if (!req.userId) return res.status(401).json({ error: 'Inicia sesión.' });
+    try {
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json(describeSubscription(await findLiveSubscription(req.userId)));
+    } catch (error) {
+        console.error('[Stripe] Error leyendo suscripción:', error.message);
+        return res.status(502).json({ error: 'No se pudo consultar tu suscripción.' });
+    }
+};
+
+// Cancels at the end of the paid period, or undoes that before it ends.
+exports.setSubscriptionRenewal = async (req, res) => {
+    if (!stripe || !supabase) return res.status(503).json({ error: 'Suscripciones temporalmente no disponibles.' });
+    if (!req.userId) return res.status(401).json({ error: 'Inicia sesión.' });
+    if (typeof req.body?.renew !== 'boolean') return res.status(400).json({ error: 'Solicitud inválida.' });
+    try {
+        // The id comes from this user's own rows, never from the request.
+        const sub = await findLiveSubscription(req.userId);
+        if (!sub) return res.status(404).json({ error: 'No tienes una suscripción activa.' });
+        const updated = await stripe.subscriptions.update(sub.id, { cancel_at_period_end: !req.body.renew });
+        const { error: flagError } = await supabase
+            .from('subscriptions')
+            .update({ cancel_at_period_end: Boolean(updated.cancel_at_period_end), updated_at: new Date().toISOString() })
+            .eq('stripe_subscription_id', sub.id);
+        if (flagError) console.warn('[Stripe] No se guardó cancel_at_period_end:', flagError.message);
+        return res.json(describeSubscription(updated));
+    } catch (error) {
+        console.error('[Stripe] Error cambiando la renovación:', error.message);
+        return res.status(502).json({ error: 'No se pudo completar el cambio. Intenta de nuevo.' });
+    }
+};
+
 exports.createCheckoutSession = async (req, res) => {
     if (!stripe) {
         return res.status(500).json({ error: 'Stripe no está configurado.' });
@@ -124,17 +259,33 @@ exports.createCheckoutSession = async (req, res) => {
         return res.status(401).json({ error: 'Inicia sesión para suscribirte.' });
     }
 
+    const country = normalizeCountryCode(req.body?.country || req.body?.region);
     const plan = normalizeRequestedPlan(req.body?.plan);
-    const priceId = plan ? PLAN_PRICE_ID_MAP[plan] : null;
-    if (!plan || !priceId) {
+    const priceId = plan ? PLAN_PRICE_IDS_BY_COUNTRY[country]?.[plan] : null;
+    if (!plan) {
         return res.status(400).json({ error: 'Plan inválido.' });
     }
+    if (!priceId) return res.status(409).json({ error: 'Este plan todavía no está disponible en tu mercado.' });
 
     try {
         const origin = process.env.PUBLIC_APP_URL
             || process.env.NEXT_PUBLIC_APP_URL
             || `${req.protocol}://${req.get('host')}`;
         const userEmail = req.userEmail || req.body?.email || undefined;
+
+        const verifiedPrice = await stripe.prices.retrieve(priceId);
+        if (!isValidRecurringPrice(verifiedPrice, country, plan)) {
+            return res.status(409).json({ error: 'El precio de este plan no está configurado para tu mercado.' });
+        }
+
+        const current = supabase ? await findLiveSubscription(req.userId) : null;
+        if (current && !current.cancel_at_period_end) {
+            return res.status(409).json({
+                error: country === 'US'
+                    ? 'You already have an active subscription. Cancel it from your profile before choosing another plan.'
+                    : 'Ya tienes una suscripción activa. Cancélala desde tu perfil antes de elegir otro plan.'
+            });
+        }
 
         const session = await stripe.checkout.sessions.create({
             mode: 'subscription',
@@ -145,12 +296,14 @@ exports.createCheckoutSession = async (req, res) => {
             cancel_url: `${origin}/?checkout=cancelled`,
             metadata: {
                 user_id: req.userId,
-                plan
+                plan,
+                country
             },
             subscription_data: {
                 metadata: {
                     user_id: req.userId,
-                    plan
+                    plan,
+                    country
                 }
             }
         });
@@ -220,6 +373,12 @@ exports.handleWebhook = async (req, res) => {
                 const session = event.data.object;
                 const userId = String(session.client_reference_id || '').trim();
                 const resolvedPlan = await resolvePlanFromSession(session);
+                const billingCountry = normalizeCountryCode(session.metadata?.country || 'MX');
+                const subscriptionBilling = {
+                    plan_code: resolvedPlan,
+                    billing_country: billingCountry,
+                    presentment_currency: String(session.currency || (billingCountry === 'US' ? 'usd' : 'mxn')).toLowerCase()
+                };
 
                 if (!userId) {
                     console.error('⚠️ Checkout completado sin client_reference_id. Email del cliente:', session.customer_email || session.customer_details?.email || 'desconocido');
@@ -240,7 +399,8 @@ exports.handleWebhook = async (req, res) => {
                                 status: 'pending_user_link',
                                 amount_paid: session.amount_total,
                                 currency: session.currency,
-                                plan: resolvedPlan
+                                plan: resolvedPlan,
+                                ...subscriptionBilling
                             }]);
                         assertNoSupabaseError(pendingErr, 'checkout/pending_user_link insert');
                         break;
@@ -261,7 +421,8 @@ exports.handleWebhook = async (req, res) => {
                             status: 'active',
                             amount_paid: session.amount_total,
                             currency: session.currency,
-                            plan: resolvedPlan
+                            plan: resolvedPlan,
+                            ...subscriptionBilling
                         }]);
                     assertNoSupabaseError(subErrFb, 'checkout/subscription insert (email fallback)');
                     await trackPurchaseEvent({ userId: resolvedUserId, session, plan: resolvedPlan });
@@ -290,7 +451,8 @@ exports.handleWebhook = async (req, res) => {
                             status: 'active',
                             amount_paid: session.amount_total,
                             currency: session.currency,
-                            plan: resolvedPlan
+                            plan: resolvedPlan,
+                            ...subscriptionBilling
                         }]);
                     assertNoSupabaseError(subErr, 'checkout/subscription insert');
 
@@ -390,7 +552,9 @@ exports.handleWebhook = async (req, res) => {
             case 'customer.subscription.updated': {
                 const sub = event.data.object;
                 const newPriceId = sub.items?.data?.[0]?.price?.id || '';
-                const newPlan = STRIPE_PRICE_PLAN_MAP[newPriceId] || null;
+                const newPriceInfo = STRIPE_PRICE_PLAN_MAP[newPriceId] || null;
+                const newPlan = newPriceInfo?.plan || normalizeRequestedPlan(sub.metadata?.plan) || null;
+                const newBillingCountry = sub.metadata?.country || newPriceInfo?.country || null;
                 const newStatus = sub.status; // active, past_due, canceled, etc.
                 console.log(`🔄 Suscripción actualizada: ${sub.id} | status: ${newStatus} | priceId: ${newPriceId} | plan: ${newPlan || '(sin cambio)'}`);
 
@@ -398,7 +562,11 @@ exports.handleWebhook = async (req, res) => {
                     .from('subscriptions')
                     .update({
                         status: newStatus === 'active' ? 'active' : newStatus,
+                        cancel_at_period_end: Boolean(sub.cancel_at_period_end),
                         ...(newPlan ? { plan: newPlan } : {}),
+                        ...(newPlan ? { plan_code: newPlan } : {}),
+                        ...(newBillingCountry ? { billing_country: normalizeCountryCode(newBillingCountry) } : {}),
+                        ...(sub.items?.data?.[0]?.price?.currency ? { presentment_currency: sub.items.data[0].price.currency.toLowerCase() } : {}),
                         updated_at: new Date().toISOString()
                     })
                     .eq('stripe_subscription_id', sub.id)

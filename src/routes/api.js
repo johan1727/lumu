@@ -246,9 +246,6 @@ router.get('/autocomplete', burstRateLimiter, autocompleteController.getSuggesti
 // POST /api/bulk-search (B2B Plan Revendedor)
 router.post('/bulk-search', burstRateLimiter, authMiddleware, requireAuth, validateBody(bulkSearchSchema), searchController.bulkSearch);
 
-// POST /api/memory (requires auth to prevent RAG poisoning)
-router.post('/memory', authMiddleware, requireAuth, validateBody(memorySchema), memoryController.saveMemory);
-
 // POST /api/feedback (requires auth)
 router.post('/feedback', burstRateLimiter, authMiddleware, requireAuth, validateBody(feedbackSchema), feedbackController.submitFeedback);
 
@@ -261,7 +258,16 @@ router.delete('/price-alerts/:id', authMiddleware, requireAuth, priceAlertContro
 router.post('/push-subscribe', authMiddleware, requireAuth, priceAlertController.savePushSubscription);
 
 // Stripe Checkout Session (requires auth)
+router.get('/stripe/plan-prices', burstRateLimiter, (req, res, next) => {
+    if (!isAllowedFrontendRequest(req, { allowHostFallback: true })) {
+        return res.status(403).json({ error: 'Acceso denegado' });
+    }
+    next();
+}, stripeController.getPublicPlanPrices);
 router.post('/stripe/create-checkout-session', authMiddleware, requireAuth, requireFrontendRequest, stripeController.createCheckoutSession);
+
+router.get('/stripe/subscription', burstRateLimiter, authMiddleware, requireAuth, stripeController.getSubscription);
+router.post('/stripe/subscription', burstRateLimiter, authMiddleware, requireAuth, requireFrontendRequest, stripeController.setSubscriptionRenewal);
 
 // Rewarded Ads: Claim bonus searches
 router.post('/claim-reward', authMiddleware, requireAuth, requireFrontendRequest, searchController.claimReward);
@@ -285,10 +291,6 @@ router.get('/config', (req, res, next) => {
     res.json({
         supabaseUrl: process.env.SUPABASE_URL || '',
         supabaseAnonKey: process.env.SUPABASE_ANON_KEY || '',
-        stripePaymentLink: process.env.STRIPE_PAYMENT_LINK || '',
-        stripeB2bPaymentLink: process.env.STRIPE_B2B_PAYMENT_LINK || '',
-        stripeVipAnnualPaymentLink: process.env.STRIPE_VIP_ANNUAL_PAYMENT_LINK || '',
-        stripeB2bAnnualPaymentLink: process.env.STRIPE_B2B_ANNUAL_PAYMENT_LINK || '',
         googleAnalyticsId: /^G-[A-Z0-9]+$/.test(process.env.GA_MEASUREMENT_ID || 'G-808KHQ0BMD') ? (process.env.GA_MEASUREMENT_ID || 'G-808KHQ0BMD') : '',
         clarityProjectId: /^[a-z0-9]{6,16}$/i.test(process.env.CLARITY_PROJECT_ID || '') ? process.env.CLARITY_PROJECT_ID : '',
         vapidPublicKey: process.env.VAPID_PUBLIC_KEY || '',
@@ -308,7 +310,7 @@ router.get('/scraper-health', (req, res) => {
     // Protección: requiere API key o mismo host en producción
     if (process.env.NODE_ENV === 'production') {
         const crypto = require('crypto');
-        const authKey = req.headers['x-admin-key'] || req.query.key;
+        const authKey = req.headers['x-admin-key'];
         const adminKey = process.env.ADMIN_API_KEY;
         if (!adminKey || !authKey) {
             return res.status(403).json({ error: 'Acceso denegado. Se requiere x-admin-key.' });
@@ -360,9 +362,18 @@ router.post('/me/product-click', authMiddleware, authMiddleware.requireAuth, per
 // ============================================================
 const ADMIN_EMAILS = ['jhonatanvillagomez38@gmail.com', 'gastrolbg@gmail.com'];
 
+function requireCuratedMemoryAccess(req, res, next) {
+    if (!req.userEmail || !ADMIN_EMAILS.includes(req.userEmail.toLowerCase())) {
+        return res.status(403).json({ error: 'La memoria compartida solo admite contenido curado.' });
+    }
+    next();
+}
+
+router.post('/memory', authMiddleware, requireAuth, requireCuratedMemoryAccess, validateBody(memorySchema), memoryController.saveMemory);
+
 function requireAdmin(req, res, next) {
     const crypto = require('crypto');
-    const authKey = req.headers['x-admin-key'] || req.query.key;
+    const authKey = req.headers['x-admin-key'];
     const adminKey = process.env.ADMIN_API_KEY;
     if (!adminKey || !authKey) {
         return res.status(403).json({ error: 'Acceso denegado. Se requiere x-admin-key.' });
@@ -420,7 +431,7 @@ router.post('/admin/supplier-check/:id', requireAdmin, async (req, res) => {
 router.get('/health', async (req, res) => {
     if (process.env.NODE_ENV === 'production') {
         const crypto = require('crypto');
-        const authKey = req.headers['x-admin-key'] || req.query.key;
+        const authKey = req.headers['x-admin-key'];
         const adminKey = process.env.ADMIN_API_KEY;
         if (!adminKey || !authKey) {
             return res.status(403).json({ error: 'Se requiere x-admin-key para health check en produccion.' });

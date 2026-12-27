@@ -538,10 +538,10 @@ const REGION_UI_COPY = {
         pricing: {
             badge: 'Más valor por menos',
             titleHtml: 'VIP por <span class="text-emerald-600">$39/mes</span> — 4× más búsquedas, sin anuncios',
-            copyHtml: 'Alertas de precio · Cupones exclusivos · Cancela cuando quieras',
+            copyHtml: 'Alertas de precio · Historial de precios · Cancela cuando quieras',
             chipAds: 'Sin anuncios',
             chipAlerts: 'Alertas de precio',
-            chipCoupons: 'Cupones exclusivos',
+            chipCoupons: 'Historial de precios',
             button: 'Activar VIP →'
         },
         footer: {
@@ -775,10 +775,10 @@ const REGION_UI_COPY = {
         pricing: {
             badge: 'More value for less',
             titleHtml: 'VIP for <span class="text-emerald-600">$39/month</span> — 4× more searches, ad-free',
-            copyHtml: 'Price alerts · Exclusive coupons · Cancel anytime',
+            copyHtml: 'Price alerts · Price history · Cancel anytime',
             chipAds: 'No ads',
             chipAlerts: 'Price alerts',
-            chipCoupons: 'Exclusive coupons',
+            chipCoupons: 'Price history',
             button: 'Activate VIP →'
         },
         footer: {
@@ -1437,6 +1437,20 @@ function sanitize(str) {
         '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
     }[m]));
 };
+
+function safeExternalUrl(value) {
+    try {
+        const url = new URL(String(value || ''), window.location.origin);
+        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return '';
+        return url.href;
+    } catch {
+        return '';
+    }
+}
+
+function serializeJsonForHtmlScript(value) {
+    return JSON.stringify(value).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026');
+}
 
 function getRegionConfig() {
     return REGION_LABELS[currentRegion] || REGION_LABELS.MX;
@@ -2146,7 +2160,7 @@ function applyRegionalCopy() {
             setTextById('pricing-copy', 'View plans and billing details for the US market.');
         } else {
             setHTMLById('pricing-title', `VIP for <span class="text-emerald-600">${labels.monthly}/month</span> — 4× more searches, ad-free`);
-            setTextById('pricing-copy', `Price alerts · Exclusive coupons · Cancel anytime · Annual: ${labels.annual}/year`);
+            setTextById('pricing-copy', `Price alerts · Price history · Cancel anytime · Annual: ${labels.annual}/year`);
         }
         setTextById('pricing-button-label', 'View plans →');
     }
@@ -2362,8 +2376,8 @@ function applyRegionalCopy() {
             ? `VIP for <span class="text-emerald-600">${vipLabels.monthly}/month</span> — 4× more searches, ad-free`
             : `VIP por <span class="text-emerald-600">${vipLabels.monthly}/mes</span> — 4× más búsquedas, sin anuncios`);
         setHTMLById('pricing-copy', isEnglishPricing
-            ? `Price alerts · Exclusive coupons · Cancel anytime · Or save with annual (${vipLabels.annual}/yr)`
-            : `Alertas de precio · Cupones exclusivos · Cancela cuando quieras · O ahorra pagando anual (${vipLabels.annual}/año)`);
+            ? `Price alerts · Price history · Cancel anytime · Or save with annual (${vipLabels.annual}/yr)`
+            : `Alertas de precio · Historial de precios · Cancela cuando quieras · O ahorra pagando anual (${vipLabels.annual}/año)`);
     }
 
     setTextById('footer-brand-tagline', config.footer.tagline);
@@ -2491,12 +2505,13 @@ function applyRegionalCopy() {
     syncLocationFilterLabels();
 }
 
-function renderSearchContext({ query = '', radius = 'global', safeStoresOnly = false, preferredStoreKey = '', preferredStoreKeys = [], preferredStoreMode = 'prefer', resultCount = 0 } = {}) {
+function renderSearchContext({ query = '', originalQuery = '', normalizedQuery = '', radius = 'global', safeStoresOnly = false, preferredStoreKey = '', preferredStoreKeys = [], preferredStoreMode = 'prefer', resultCount = 0 } = {}) {
     const config = getRegionConfig();
     const panel = document.getElementById('search-context-panel');
     const scopePill = document.getElementById('search-scope-pill');
     const resultsSummary = document.getElementById('search-results-summary');
     const querySummary = document.getElementById('search-query-summary');
+    const interpretationPanel = document.getElementById('search-interpretation');
     const chipsContainer = document.getElementById('active-search-chips');
 
     if (!panel || !scopePill || !resultsSummary || !querySummary || !chipsContainer) return;
@@ -2506,6 +2521,43 @@ function renderSearchContext({ query = '', radius = 'global', safeStoresOnly = f
     scopePill.textContent = config.scopes[scopeKey];
     resultsSummary.textContent = `${resultCount} ${config.resultsFound}`;
     querySummary.innerHTML = `<span class="font-bold text-slate-800">${config.searchFor}:</span> <span class="text-slate-600">“${sanitize(query)}”</span>`;
+
+    if (interpretationPanel) {
+        interpretationPanel.replaceChildren();
+        const sourceQuery = String(originalQuery || '').trim();
+        const interpretedQuery = String(normalizedQuery || '').trim();
+        if (sourceQuery && interpretedQuery && sourceQuery.localeCompare(interpretedQuery, undefined, { sensitivity: 'accent' }) !== 0) {
+            const label = document.createElement('span');
+            label.className = 'text-xs font-semibold text-slate-500';
+            label.textContent = getLocalizedText('Lumu entendió:', 'Lumu understood:');
+
+            const editChip = document.createElement('button');
+            editChip.type = 'button';
+            editChip.className = 'inline-flex min-h-11 max-w-full items-center gap-2 rounded-full border border-emerald-200 bg-white px-3 py-2 text-left text-xs font-bold text-emerald-800 shadow-sm transition-colors hover:border-emerald-400 hover:bg-emerald-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600';
+            editChip.setAttribute('aria-label', getLocalizedText(`Editar búsqueda interpretada: ${interpretedQuery}`, `Edit interpreted search: ${interpretedQuery}`));
+            const queryText = document.createElement('span');
+            queryText.className = 'truncate';
+            queryText.textContent = interpretedQuery;
+            const editLabel = document.createElement('span');
+            editLabel.className = 'shrink-0 text-emerald-700 underline underline-offset-2';
+            editLabel.textContent = getLocalizedText('Editar', 'Edit');
+            editChip.append(queryText, editLabel);
+            editChip.addEventListener('click', () => {
+                if (!searchInput) return;
+                searchInput.value = interpretedQuery;
+                searchInput.style.height = '56px';
+                searchInput.style.height = `${searchInput.scrollHeight}px`;
+                searchInput.focus();
+                searchInput.setSelectionRange(searchInput.value.length, searchInput.value.length);
+                searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+            });
+
+            interpretationPanel.append(label, editChip);
+            interpretationPanel.classList.remove('hidden');
+        } else {
+            interpretationPanel.classList.add('hidden');
+        }
+    }
 
     const chips = [
         `<span class="inline-flex items-center rounded-full border border-emerald-200 bg-white px-3 py-1 text-xs font-bold text-emerald-700 shadow-sm">${config.scopes[scopeKey]}</span>`,
@@ -4264,6 +4316,51 @@ async function initApp() {
         closeProfileBtn = document.getElementById('close-profile-modal');
         profileBackdrop = document.getElementById('profile-backdrop');
 
+        // Subscription state always comes from Stripe through the API.
+        const loadSubscriptionPanel = async (renew) => {
+            const panel = document.getElementById('subscription-panel');
+            const text = document.getElementById('subscription-text');
+            const button = document.getElementById('btn-subscription');
+            if (!panel || !text || !button) return;
+            const isEN = isEnglishRegion();
+            const changing = typeof renew === 'boolean';
+            if (!changing) panel.classList.add('hidden');
+            button.disabled = true;
+            try {
+                const { data } = await window.supabaseClient.auth.getSession();
+                const token = data?.session?.access_token || '';
+                const response = await fetch('/api/stripe/subscription', {
+                    method: changing ? 'POST' : 'GET',
+                    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                    ...(changing ? { body: JSON.stringify({ renew }) } : {})
+                });
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                const sub = await response.json();
+                if (!sub.active) { panel.classList.add('hidden'); return; }
+                const date = sub.currentPeriodEnd
+                    ? new Date(sub.currentPeriodEnd).toLocaleDateString(isEN ? 'en-US' : 'es-MX', { day: 'numeric', month: 'long', year: 'numeric' })
+                    : '';
+                text.textContent = sub.cancelAtPeriodEnd
+                    ? (isEN ? `Canceled. You keep your plan until ${date || 'the end of the paid period'}.` : `Cancelada. Conservas tu plan hasta ${date ? `el ${date}` : 'el final del periodo pagado'}.`)
+                    : (isEN ? `Your subscription renews${date ? ` on ${date}` : ' automatically'}.` : `Tu suscripción se renueva ${date ? `el ${date}` : 'automáticamente'}.`);
+                button.textContent = sub.cancelAtPeriodEnd
+                    ? (isEN ? 'Keep my subscription' : 'Reactivar suscripción')
+                    : (isEN ? 'Cancel subscription' : 'Cancelar suscripción');
+                button.onclick = () => {
+                    if (!sub.cancelAtPeriodEnd && !window.confirm(isEN
+                        ? 'Cancel your subscription? You keep your plan until the end of the paid period.'
+                        : '¿Cancelar tu suscripción? Conservas tu plan hasta el final del periodo pagado.')) return;
+                    loadSubscriptionPanel(sub.cancelAtPeriodEnd);
+                };
+                panel.classList.remove('hidden');
+            } catch (error) {
+                console.warn('[Stripe] Suscripción:', error.message);
+                if (changing) showToast(isEN ? 'We could not make the change. Please try again.' : 'No pudimos hacer el cambio. Intenta de nuevo.', 'error');
+            } finally {
+                button.disabled = false;
+            }
+        };
+
         window.openProfileModal = async (user) => {
             if (!profileModal) return;
 
@@ -4286,7 +4383,7 @@ async function initApp() {
                 try {
                     const [{ data: profileData }, { data: usageData }] = await Promise.all([
                         sb.from('profiles').select('is_premium, plan').eq('id', user.id).single(),
-                        sb.from('user_search_usage').select('lifetime_searches, monthly_searches').eq('user_id', user.id).maybeSingle()
+                        sb.from('user_search_usage').select('monthly_searches').eq('user_id', user.id).maybeSingle()
                     ]);
 
                     if (profileData) {
@@ -4294,7 +4391,6 @@ async function initApp() {
                         isVIP = !!profileData.is_premium || isVipPlan(plan);
                     }
 
-                    const lifetimeSearches = usageData?.lifetime_searches || 0;
                     const monthlySearches = usageData?.monthly_searches || 0;
 
                     if (plan === 'b2b' || plan === 'b2b_annual') {
@@ -4302,7 +4398,7 @@ async function initApp() {
                     } else if (isVIP) {
                         remainingSearchesText = ui.profile.searchesLeft.replace('{count}', Math.max(0, 40 - monthlySearches));
                     } else {
-                        remainingSearchesText = ui.profile.searchesLeft.replace('{count}', Math.max(0, 10 - lifetimeSearches));
+                        remainingSearchesText = ui.profile.searchesLeft.replace('{count}', Math.max(0, 10 - monthlySearches));
                     }
                 } catch (e) {
                     console.error('Error fetching profile usage', e);
@@ -4312,6 +4408,8 @@ async function initApp() {
             if (planName) planName.textContent = (plan === 'b2b' || plan === 'b2b_annual') ? 'Plan Revendedor B2B' : (isVIP ? ui.profile.planVip : ui.profile.planFree);
             if (statusBadge) statusBadge.textContent = (plan === 'b2b' || plan === 'b2b_annual') ? 'B2B' : (isVIP ? 'VIP' : ui.profile.statusFree);
             if (searchesLeft) searchesLeft.textContent = remainingSearchesText;
+
+            if (sb) loadSubscriptionPanel();
 
             // Cargar link de referido en la tarjeta del perfil
             const referralInput = document.getElementById('referral-link-input');
@@ -4923,6 +5021,7 @@ async function initApp() {
             let _searchDebounceTimer = null;
             searchInput.addEventListener('keydown', function (e) {
                 if (e.key === 'Enter' && !e.shiftKey) {
+                    if (currentFocus > -1 && autocompleteDropdown && !autocompleteDropdown.classList.contains('hidden')) return;
                     e.preventDefault();
                     clearTimeout(_searchDebounceTimer);
                     // trigger form submission manually
@@ -4932,12 +5031,14 @@ async function initApp() {
             // Fase 6: Autocomplete logic
             const autocompleteDropdown = document.getElementById('autocomplete-dropdown');
             let _autocompleteTimer = null;
+            let _autocompleteController = null;
             let currentFocus = -1;
 
             function renderAutocomplete(suggestions, isRecent = false) {
                 if (!autocompleteDropdown) return;
                 autocompleteDropdown.innerHTML = '';
                 currentFocus = -1;
+                searchInput.removeAttribute('aria-activedescendant');
                 const categoryBar = document.getElementById('category-icon-bar');
 
                 if (isRecent && suggestions.length > 0) {
@@ -4947,12 +5048,15 @@ async function initApp() {
                     autocompleteDropdown.appendChild(header);
                 }
 
-                suggestions.forEach((sugg) => {
+                suggestions.forEach((sugg, index) => {
                     const safeSuggestion = typeof sugg === 'string' ? sugg : (sugg?.query || '');
                     if (!safeSuggestion) return;
-                    const item = document.createElement('button');
-                    item.type = 'button';
-                    item.className = 'autocomplete-item w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-slate-50 transition-colors';
+                    const item = document.createElement('div');
+                    item.id = `autocomplete-option-${index}`;
+                    item.setAttribute('role', 'option');
+                    item.setAttribute('aria-selected', 'false');
+                    item.tabIndex = -1;
+                    item.className = 'autocomplete-item w-full min-h-11 flex items-center gap-3 px-4 py-3 text-left cursor-pointer hover:bg-slate-50 transition-colors';
                     const icon = isRecent
                         ? '<svg class="w-4 h-4 text-slate-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>'
                         : '<svg class="w-4 h-4 text-emerald-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35m1.85-5.15a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>';
@@ -4966,6 +5070,7 @@ async function initApp() {
                 });
                 if (categoryBar) categoryBar.classList.add('autocomplete-hidden');
                 autocompleteDropdown.classList.remove('hidden');
+                searchInput.setAttribute('aria-expanded', 'true');
             }
 
             function closeAutocomplete() {
@@ -4973,6 +5078,13 @@ async function initApp() {
                     autocompleteDropdown.classList.add('hidden');
                     // We don't clear innerHTML here immediately so clicks can register
                 }
+                if (_autocompleteController) {
+                    _autocompleteController.abort();
+                    _autocompleteController = null;
+                }
+                currentFocus = -1;
+                searchInput.setAttribute('aria-expanded', 'false');
+                searchInput.removeAttribute('aria-activedescendant');
                 const categoryBar = document.getElementById('category-icon-bar');
                 if (categoryBar && resultsWrapper?.classList.contains('hidden')) {
                     categoryBar.classList.remove('autocomplete-hidden');
@@ -4991,6 +5103,10 @@ async function initApp() {
             searchInput.addEventListener('input', function () {
                 clearTimeout(_searchDebounceTimer);
                 clearTimeout(_autocompleteTimer);
+                if (_autocompleteController) {
+                    _autocompleteController.abort();
+                    _autocompleteController = null;
+                }
                 
                 const val = this.value.trim();
                 
@@ -5005,20 +5121,25 @@ async function initApp() {
                     return;
                 }
 
+                closeAutocomplete();
                 // Autocomplete Fetch
                 _autocompleteTimer = setTimeout(async () => {
+                    const controller = new AbortController();
+                    _autocompleteController = controller;
                     try {
-                        const res = await fetch(`/api/autocomplete?q=${encodeURIComponent(val)}`);
+                        const res = await fetch(`/api/autocomplete?q=${encodeURIComponent(val)}`, { signal: controller.signal });
                         if (res.ok) {
                             const suggestions = await res.json();
-                            if (suggestions.length > 0 && this.value.trim() === val) {
+                            if (!controller.signal.aborted && _autocompleteController === controller && Array.isArray(suggestions) && suggestions.length > 0 && this.value.trim() === val) {
                                 renderAutocomplete(suggestions);
-                            } else {
+                            } else if (!controller.signal.aborted && this.value.trim() === val) {
                                 closeAutocomplete();
                             }
                         }
                     } catch (err) {
-                        console.error('Autocomplete error:', err);
+                        if (err.name !== 'AbortError') console.error('Autocomplete error:', err);
+                    } finally {
+                        if (_autocompleteController === controller) _autocompleteController = null;
                     }
                 }, 300); // 300ms debounce for autocomplete
 
@@ -5039,6 +5160,9 @@ async function initApp() {
                     e.preventDefault();
                     currentFocus--;
                     addActive(items);
+                } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    closeAutocomplete();
                 } else if (e.key === 'Enter') {
                     if (currentFocus > -1) {
                         e.preventDefault(); // Prevent form submit immediately
@@ -5053,6 +5177,8 @@ async function initApp() {
                 if (currentFocus >= items.length) currentFocus = 0;
                 if (currentFocus < 0) currentFocus = (items.length - 1);
                 items[currentFocus].classList.add('bg-emerald-50', 'dark:bg-emerald-900/40');
+                items[currentFocus].setAttribute('aria-selected', 'true');
+                searchInput.setAttribute('aria-activedescendant', items[currentFocus].id);
                 
                 // Keep selected item in scroll view
                 items[currentFocus].scrollIntoView({ block: 'nearest' });
@@ -5061,6 +5187,7 @@ async function initApp() {
             function removeActive(items) {
                 for (let i = 0; i < items.length; i++) {
                     items[i].classList.remove('bg-emerald-50', 'dark:bg-emerald-900/40');
+                    items[i].setAttribute('aria-selected', 'false');
                 }
             }
 
@@ -5601,6 +5728,8 @@ async function initApp() {
 
                     renderSearchContext({
                         query: data.intencion_detectada?.busqueda || finalQuery,
+                        originalQuery: finalQuery,
+                        normalizedQuery: data.search_metadata?.normalized_query || '',
                         radius,
                         safeStoresOnly,
                         includeKnownMarketplaces,
@@ -6111,16 +6240,7 @@ async function initApp() {
                             }]);
 
                             if (vote === 'up') {
-                                fetch('/api/memory', {
-                                    method: 'POST',
-                                    headers: { 'Content-Type': 'application/json' },
-                                    body: JSON.stringify({
-                                        query: searchInput.value || '',
-                                        responseText: text
-                                    })
-                                }).then(res => res.json()).then(data => console.log('RAG Guardado:', data));
-
-                                btnEl.innerHTML = '<span class="text-xs font-bold text-emerald-500">¡Aprendido! 🧠</span>';
+                                btnEl.innerHTML = `<span class="text-xs font-bold text-emerald-500">${isEnglishRegion() ? 'Thanks!' : '¡Gracias!'}</span>`;
                             } else {
                                 btnEl.innerHTML = '<span class="text-xs font-bold text-rose-500">Descartado 🗑️</span>';
                             }
@@ -6762,7 +6882,7 @@ async function initApp() {
                 const previousStoreValue = storeSelect.value || 'all';
                 const stores = [...new Set(renderableProducts.map(p => p.tienda))].filter(Boolean).sort();
                 storeSelect.innerHTML = `<option value="all">${getLocalizedText('Todas las tiendas', 'All stores')}</option>` + 
-                    stores.map(s => `<option value="${s}">${s}</option>`).join('');
+                    stores.map(s => `<option value="${sanitize(s)}">${sanitize(s)}</option>`).join('');
                 const preferredStoreDisplays = stores.filter(storeName => (options.preferredStoreKeys || []).includes(normalizeStoreFocusKey(storeName)));
                 const preferredStoreDisplay = preferredStoreDisplays.length === 1
                     ? preferredStoreDisplays[0]
@@ -6865,6 +6985,15 @@ async function initApp() {
             const isUS = currentRegion === 'US';
             const buyTimingPrediction = window._lastBuyTimingPrediction || null;
 
+            const hasMatchScores = products.some(product => product?._modelMatchScore !== undefined
+                && product?._modelMatchScore !== null
+                && Number.isFinite(Number(product._modelMatchScore)));
+            const isStrongMatch = product => Number(product?._modelMatchScore) >= 0.72;
+            const matchedProducts = hasMatchScores ? products.filter(isStrongMatch) : [];
+            const alternativeProducts = hasMatchScores ? products.filter(product => !isStrongMatch(product)) : [];
+            const groupByMatch = matchedProducts.length > 0 && alternativeProducts.length > 0;
+            const displayProducts = groupByMatch ? [...matchedProducts, ...alternativeProducts] : products;
+
             // --- NUEVO: Comparador Local vs Online ---
             const localProducts = products.filter(p => p.isLocalStore && typeof p.precio === 'number' && p.precio > 0);
             const onlineProducts = products.filter(p => !p.isLocalStore && typeof p.precio === 'number' && p.precio > 0);
@@ -6904,11 +7033,11 @@ async function initApp() {
                         <h4 class="text-sm font-black text-slate-800 uppercase tracking-wide mb-1 flex items-center gap-2">${isUS ? 'Local vs Online Analysis' : 'Análisis Local vs Online'} <span class="bg-indigo-100 text-indigo-700 text-[9px] px-2 py-0.5 rounded-full font-bold">BETA</span></h4>
                         <p class="text-sm text-slate-600 mb-3">${comparisonMsg}</p>
                         <div class="flex flex-wrap items-center justify-center md:justify-start gap-3 w-full">
-                            <div class="bg-emerald-50 text-emerald-800 px-3 py-1.5 rounded-lg border border-emerald-100 flex items-center gap-2 shadow-sm transition-transform hover:-translate-y-0.5" title="${bestLocal.tienda}">
+                            <div class="bg-emerald-50 text-emerald-800 px-3 py-1.5 rounded-lg border border-emerald-100 flex items-center gap-2 shadow-sm transition-transform hover:-translate-y-0.5" title="${sanitize(bestLocal.tienda)}">
                                 <span class="text-xs">📍 ${isUS ? 'Local:' : 'Local:'}</span> <span class="font-black text-base">${fmtLocal}</span>
                             </div>
                             <span class="text-slate-300 font-black text-[10px] mx-1">VS</span>
-                            <div class="bg-blue-50 text-blue-800 px-3 py-1.5 rounded-lg border border-blue-100 flex items-center gap-2 shadow-sm transition-transform hover:-translate-y-0.5" title="${bestOnline.tienda}">
+                            <div class="bg-blue-50 text-blue-800 px-3 py-1.5 rounded-lg border border-blue-100 flex items-center gap-2 shadow-sm transition-transform hover:-translate-y-0.5" title="${sanitize(bestOnline.tienda)}">
                                 <span class="text-xs">🌐 Online:</span> <span class="font-black text-base">${fmtOnline}</span>
                             </div>
                         </div>
@@ -6931,7 +7060,18 @@ async function initApp() {
                 cheapestByMarket.set(key, group);
             });
 
-            products.forEach((product, index) => {
+            let renderedMatchSection = '';
+            displayProducts.forEach((product, index) => {
+                const matchSection = isStrongMatch(product) ? 'match' : 'alternative';
+                if (groupByMatch && matchSection !== renderedMatchSection) {
+                    renderedMatchSection = matchSection;
+                    const sectionHeading = document.createElement('div');
+                    sectionHeading.className = 'result-match-section col-span-full flex flex-col gap-1 border-b border-slate-200 pb-3 pt-2';
+                    sectionHeading.innerHTML = matchSection === 'match'
+                        ? `<h3 class="text-base font-black text-slate-900">${isUS ? 'Closest matches to your search' : 'Coincidencias más cercanas a tu búsqueda'}</h3><p class="text-xs text-slate-500">${isUS ? 'These listings have the strongest model and variant match.' : 'Estos resultados coinciden mejor con el modelo y sus variantes.'}</p>`
+                        : `<h3 class="text-base font-black text-slate-900">${isUS ? 'Similar alternatives' : 'Alternativas similares'}</h3><p class="text-xs text-slate-500">${isUS ? 'Check model and configuration details before buying.' : 'Confirma el modelo y la configuración antes de comprar.'}</p>`;
+                    resultsContainer.appendChild(sectionHeading);
+                }
                 const imageState = buildImageRenderState(product, isUS);
                 const normalizedTitle = imageState.title;
                 const shippingSource = product.shippingText || product.shippingLabel || product.deliveryText || product.deliveryLabel || product.couponDetails || '';
@@ -6973,9 +7113,9 @@ async function initApp() {
                 
                 const heartColor = isAlreadyFav ? 'text-red-500' : 'text-slate-300';
                 const tiendaLower = (product.tienda || product.fuente || '').toLowerCase();
-                let preferredClickTarget = product.urlMonetizada || product.urlOriginal || '';
+                let preferredClickTarget = safeExternalUrl(product.urlMonetizada || product.urlOriginal || '');
                 if (preferredClickTarget.includes('google.com') && product.urlOriginal && !product.urlOriginal.includes('google.com')) {
-                    preferredClickTarget = product.urlOriginal;
+                    preferredClickTarget = safeExternalUrl(product.urlOriginal);
                 }
                 const hasPriceHistory = Array.isArray(product.priceTrend?.history) && product.priceTrend.history.length > 0;
 
@@ -7286,14 +7426,14 @@ async function initApp() {
                 const productAlt = sanitize(normalizedTitle || (isUS ? 'Product' : 'Producto')) + ' - ' + sanitize(product.tienda || (isUS ? 'Store' : 'Tienda'));
                 card.innerHTML = `
                 ${priceDropBadge}
-                <div class="card-open-area w-full bg-gradient-to-b from-slate-50 to-white border-b border-slate-100 flex-shrink-0 h-32 sm:h-40 md:h-52 flex items-center justify-center p-3 md:p-4 relative overflow-hidden group-hover:bg-emerald-50/20 transition-colors cursor-pointer" data-target-url="${preferredClickTarget}">
-                    <img src="${imageState.finalImgUrl}" alt="${productAlt}" loading="lazy" referrerpolicy="no-referrer" data-fallback-src="${imageState.fallbackImgUrl}" class="w-full h-full object-contain group-hover:scale-105 transition-transform duration-500 ease-out ${imageState.hasProductImage ? '' : 'opacity-95'}" onerror="this.onerror=null; this.src=this.dataset.fallbackSrc;">
+                <div class="card-open-area w-full bg-gradient-to-b from-slate-50 to-white border-b border-slate-100 flex-shrink-0 h-32 sm:h-40 md:h-52 flex items-center justify-center p-3 md:p-4 relative overflow-hidden group-hover:bg-emerald-50/20 transition-colors cursor-pointer" data-target-url="${sanitize(preferredClickTarget)}">
+                    <img src="${sanitize(imageState.finalImgUrl)}" alt="${productAlt}" loading="lazy" referrerpolicy="no-referrer" data-fallback-src="${sanitize(imageState.fallbackImgUrl)}" class="w-full h-full object-contain group-hover:scale-105 transition-transform duration-500 ease-out ${imageState.hasProductImage ? '' : 'opacity-95'}" onerror="this.onerror=null; this.src=this.dataset.fallbackSrc;">
                     ${imageState.hasProductImage ? '' : `<div class="absolute left-3 bottom-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/90 border border-slate-200 text-[10px] font-bold text-slate-500 shadow-sm">${sanitize(product.tienda || (isUS ? 'Store' : 'Tienda'))}</div>`}
                     <button class="btn-favorite absolute top-2 right-2 p-2 bg-white/80 dark:bg-slate-800/80 backdrop-blur rounded-full ${heartColor} hover:text-red-500 hover:bg-white dark:hover:bg-slate-800 shadow-sm transition-all z-20 hover:scale-110">
                         <svg class="w-5 h-5 drop-shadow-sm" fill="currentColor" viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
                     </button>
                     ${!isLocal ? `
-                    <button class="btn-compare absolute top-2 left-2 p-2 bg-white/80 dark:bg-slate-800/80 backdrop-blur rounded-full ${_compareProducts.some(cp => (cp.urlMonetizada || cp.urlOriginal) === (product.urlMonetizada || product.urlOriginal)) ? 'text-emerald-600 bg-emerald-100' : 'text-slate-400'} hover:text-emerald-600 hover:bg-white dark:hover:bg-slate-800 shadow-sm transition-all z-20 hover:scale-110" title="${isUS ? 'Compare' : 'Comparar'}" data-compare-url="${product.urlMonetizada || product.urlOriginal}">
+                    <button class="btn-compare absolute top-2 left-2 p-2 bg-white/80 dark:bg-slate-800/80 backdrop-blur rounded-full ${_compareProducts.some(cp => (cp.urlMonetizada || cp.urlOriginal) === (product.urlMonetizada || product.urlOriginal)) ? 'text-emerald-600 bg-emerald-100' : 'text-slate-400'} hover:text-emerald-600 hover:bg-white dark:hover:bg-slate-800 shadow-sm transition-all z-20 hover:scale-110" title="${isUS ? 'Compare' : 'Comparar'}" data-compare-url="${sanitize(safeExternalUrl(product.urlMonetizada || product.urlOriginal))}">
                         <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
                     </button>` : ''}
                 </div>
@@ -7344,7 +7484,7 @@ async function initApp() {
                         
                         <div class="flex flex-col gap-2 mt-3 w-full">
                             <button class="btn-open-offer w-full bg-primary hover:bg-emerald-600 text-white text-sm font-bold py-3 rounded-xl shadow-lg shadow-emerald-500/20 hover:shadow-xl hover:shadow-emerald-500/25 transition-all transform active:scale-95 flex items-center justify-center gap-2 min-h-[44px]"
-                                    data-target-url="${preferredClickTarget}">
+                                    data-target-url="${sanitize(preferredClickTarget)}">
                                 ${isLocal ? ((product.urlOriginal && product.urlOriginal.includes('maps')) ? (isUS ? 'View in Maps' : 'Ver en Maps') : (isUS ? 'Go to Store' : 'Ir a Tienda')) : (isUS ? 'View Offer' : 'Ver Oferta')}
                                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M14 5l7 7m0 0l-7 7m7-7H3"/></svg>
                             </button>
@@ -7357,7 +7497,7 @@ async function initApp() {
                                         data-alert-price="${precioNumerico}"
                                         data-alert-currency="${sanitize(product.currency || product.currencyCode)}"
                                         data-alert-country="${sanitize(product.countryCode || currentRegion)}"
-                                        data-alert-url="${product.urlMonetizada || product.urlOriginal}"
+                                        data-alert-url="${sanitize(safeExternalUrl(product.urlMonetizada || product.urlOriginal))}"
                                         data-alert-store="${sanitize(product.tienda)}">
                                     <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg>
                                     ${isUS ? 'Alert me' : 'Avisarme'}
@@ -7421,7 +7561,7 @@ async function initApp() {
                         };
                     }
                     
-                    card.innerHTML += `<script type="application/ld+json">${JSON.stringify(schemaData)}</script>`;
+                    card.innerHTML += `<script type="application/ld+json">${serializeJsonForHtmlScript(schemaData)}</script>`;
                 }
 
                 // Favorite toggle logic (Phase 17+)
@@ -8325,8 +8465,8 @@ setTimeout(async () => {
         const proofEl = document.getElementById('pricing-social-proof');
         if (proofEl) {
             proofEl.textContent = isEnglishRegion()
-                ? `⭐ Over ${label} prices tracked · 🔒 Secure checkout with Stripe · One search that saves you $20 already paid for the month`
-                : `⭐ Más de ${label} precios rastreados · 🔒 Pago seguro con Stripe · Una búsqueda que te ahorra $400 ya pagó el mes entero`;
+                ? `⭐ Over ${label} prices tracked · 🔒 Secure checkout with Stripe`
+                : `⭐ Más de ${label} precios rastreados · 🔒 Pago seguro con Stripe`;
         }
     } catch (err) {
         console.warn('[Stats] Social proof fetch failed:', err.message);

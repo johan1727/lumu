@@ -22,3 +22,20 @@ test('scoped policy patch prevents browser profile escalation and preserves othe
  assert.equal((await db.query('SELECT is_premium FROM profiles WHERE id=1')).rows[0].is_premium,true);
  }finally{await db.close();}
 });
+
+test('private operational data is unavailable to browser roles but remains usable by the API service role',async()=>{
+ const db=new PGlite();try{
+  await db.exec(`CREATE ROLE anon;CREATE ROLE authenticated;CREATE ROLE service_role BYPASSRLS;
+  ${['ai_memory','click_events','dropship_orders','dropship_products','llm_analysis_log','price_history','query_intent_memory','rate_limits','webhook_events'].map(name=>`CREATE TABLE public.${name}(id integer);GRANT ALL ON public.${name} TO PUBLIC,anon,authenticated,service_role;`).join('\n')}`);
+  const migration=readFileSync('supabase/migrations/20261016000000_lumu_private_data_rls.sql','utf8');await db.exec(migration);
+  await db.exec('SET ROLE anon');
+  await assert.rejects(db.exec('SELECT * FROM public.ai_memory'),/permission denied/);
+  await db.exec('RESET ROLE;SET ROLE authenticated');
+  await assert.rejects(db.exec('INSERT INTO public.click_events VALUES (1)'),/permission denied/);
+  await db.exec('RESET ROLE;SET ROLE service_role;INSERT INTO public.ai_memory VALUES (1);RESET ROLE');
+  for(const name of ['ai_memory','click_events','dropship_orders','dropship_products','llm_analysis_log','price_history','query_intent_memory','rate_limits','webhook_events']){
+   const {rows}=await db.query(`SELECT relrowsecurity FROM pg_class WHERE oid='public.${name}'::regclass`);
+   assert.equal(rows[0].relrowsecurity,true,`${name} must have RLS enabled`);
+  }
+ }finally{await db.close();}
+});

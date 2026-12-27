@@ -1687,7 +1687,7 @@ exports.searchProduct = async (req, res) => {
                     if (!dailySearches.error && !monthlySearches.error) {
                         if (monthlyUsed >= FREE_MONTHLY_LIMIT) {
                             return res.status(402).json({
-                                error: 'Ya agotaste tus 10 búsquedas gratis de este mes. Hazte VIP para seguir buscando sin límites mensuales.',
+                                error: 'Ya agotaste tus 10 búsquedas gratis de este mes. Hazte VIP para tener 40 búsquedas al mes.',
                                 paywall: true,
                                 upgrade_required: false
                             });
@@ -2238,6 +2238,7 @@ exports.searchProduct = async (req, res) => {
                     },
                     search_metadata: {
                         canonical_key: llmAnalysis.canonicalKey,
+                        normalized_query: llmAnalysis.normalizedQuery || llmAnalysis.searchQuery || query,
                         product_category: llmAnalysis.productCategory || '',
                         max_budget: llmAnalysis.maxBudget || null,
                         ai_summary: llmAnalysis.aiSummary,
@@ -2838,6 +2839,7 @@ exports.searchProduct = async (req, res) => {
             },
             search_metadata: {
                 canonical_key: llmAnalysis.canonicalKey,
+                normalized_query: llmAnalysis.normalizedQuery || llmAnalysis.searchQuery || query,
                 product_category: llmAnalysis.productCategory || '',
                 max_budget: llmAnalysis.maxBudget || null,
                 ai_summary: llmAnalysis.aiSummary,

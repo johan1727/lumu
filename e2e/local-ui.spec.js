@@ -18,7 +18,7 @@ test.beforeEach(async ({ page }) => {
 test('search is named, focusable and does not overflow on mobile', async ({ page }) => {
     const errors=[]; page.on('pageerror',error=>errors.push(error.message));
     await page.goto('/', {waitUntil:'domcontentloaded'});
-    const input=page.getByRole('textbox',{name:'¿Qué producto buscas?'});
+    const input=page.getByRole('combobox',{name:'¿Qué producto buscas?'});
     await expect(input).toBeVisible(); await input.fill('Audífonos para trabajar');
     await expect(input).toHaveValue('Audífonos para trabajar');
     await expect(page.locator('#search-assistant-copy')).toBeVisible();
@@ -30,6 +30,98 @@ test('search is named, focusable and does not overflow on mobile', async ({ page
     if(test.info().project.name==='tablet-local') await expect(page.locator('#btn-mobile-menu')).toBeVisible();
     await input.fill(''); await input.blur();
     await page.screenshot({path: process.env.UI_SCREENSHOT_DIR ? `${process.env.UI_SCREENSHOT_DIR}/lumu-${test.info().project.name}.png` : test.info().outputPath('home.png'),fullPage:false});
+});
+
+test('autocomplete exposes suggestions to keyboard and assistive technology', async ({ page }) => {
+    await page.route('**/api/autocomplete?**', route => route.fulfill({ json: ['Audífonos Sony WH-1000XM5', 'Audífonos Sony WH-1000XM4'] }));
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    const input = page.getByRole('combobox', { name: '¿Qué producto buscas?' });
+    await input.fill('audífonos sony');
+    const option = page.getByRole('option', { name: 'Audífonos Sony WH-1000XM5' });
+    await expect(option).toBeVisible();
+    await expect(input).toHaveAttribute('aria-expanded', 'true');
+    await page.keyboard.press('ArrowDown');
+    await expect(input).toHaveAttribute('aria-activedescendant', 'autocomplete-option-0');
+    await expect(option).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('Escape');
+    await expect(input).toHaveAttribute('aria-expanded', 'false');
+    await input.fill('audífonos sony');
+    await expect(option).toBeVisible();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(input).toHaveValue('Audífonos Sony WH-1000XM5');
+});
+
+test('results separate close model matches from similar alternatives', async ({ page }) => {
+    await page.route('**/api/buscar', route => route.fulfill({ json: {
+        tipo_respuesta: 'resultados',
+        region: { country: 'MX', currency: 'MXN' },
+        intencion_detectada: { busqueda: 'iPhone 15 Pro 128GB' },
+        search_metadata: { search_tier: 'free', product_category: 'smartphone' },
+        top_5_baratos: [
+            { titulo: 'Apple iPhone 15 Pro 128GB', tienda: 'Amazon México', precio: 19999, currency: 'MXN', countryCode: 'MX', _modelMatchScore: 0.92, urlOriginal: 'https://www.amazon.com.mx/dp/B0TEST0001', urlMonetizada: 'https://www.amazon.com.mx/dp/B0TEST0001' },
+            { titulo: 'Apple iPhone 15 128GB', tienda: 'Mercado Libre', precio: 16999, currency: 'MXN', countryCode: 'MX', _modelMatchScore: 0.54, urlOriginal: 'https://www.mercadolibre.com.mx/iphone-15-128gb/p/MLMTEST1', urlMonetizada: 'https://www.mercadolibre.com.mx/iphone-15-128gb/p/MLMTEST1' }
+        ]
+    } }));
+    await page.goto('/');
+    await page.getByRole('combobox', { name: '¿Qué producto buscas?' }).fill('iPhone 15 Pro 128GB');
+    await page.locator('#search-button').click();
+    await expect(page.locator('.result-match-section h3')).toHaveText([
+        'Coincidencias más cercanas a tu búsqueda',
+        'Alternativas similares'
+    ]);
+});
+
+test('untrusted product metadata cannot escape result markup or JSON-LD', async ({ page }) => {
+    await page.route('**/api/buscar', route => route.fulfill({ json: {
+        tipo_respuesta: 'resultados',
+        region: { country: 'MX', currency: 'MXN' },
+        intencion_detectada: { busqueda: 'audífonos' },
+        top_5_baratos: [{
+            titulo: 'Audífonos </script><img src=x onerror=window.__xss=true>',
+            tienda: 'Tienda <img src=x onerror=window.__xss=true>',
+            precio: 100,
+            currency: 'MXN',
+            countryCode: 'MX',
+            urlOriginal: 'https://shop.example/item/" onpointerover="window.__xss=true',
+            urlMonetizada: 'https://shop.example/item/" onpointerover="window.__xss=true'
+        }]
+    } }));
+    await page.goto('/');
+    await page.getByRole('combobox', { name: '¿Qué producto buscas?' }).fill('audífonos');
+    await page.locator('#search-button').click();
+    const card = page.locator('.product-card').first();
+    await expect(card).toBeVisible({ timeout: 15000 });
+    expect(await card.locator('img[src="x"]').count()).toBe(0);
+    expect(await card.locator('img[src="x"][onerror], [onpointerover]').count()).toBe(0);
+    expect(await card.locator('h3').textContent()).toContain('<img src=x');
+    const structuredData = JSON.parse(await card.locator('script[type="application/ld+json"]').textContent());
+    expect(structuredData.name).toContain('</script><img');
+    expect(await page.evaluate(() => window.__xss)).toBeUndefined();
+});
+
+test('interpreted search can be loaded into the search box for editing', async ({ page }) => {
+    await page.route('**/api/buscar', route => route.fulfill({ json: {
+        tipo_respuesta: 'resultados',
+        region: { country: 'MX', currency: 'MXN' },
+        intencion_detectada: { busqueda: 'Audífonos Sony WH-1000XM5' },
+        search_metadata: { search_tier: 'free', normalized_query: 'Audífonos Sony WH-1000XM5' },
+        top_5_baratos: [{
+            titulo: 'Audífonos Sony WH-1000XM5', tienda: 'Sony México', precio: 5999,
+            currency: 'MXN', countryCode: 'MX', _modelMatchScore: 0.97,
+            urlOriginal: 'https://www.sony.com.mx/electronics/headband-headphones/wh-1000xm5',
+            urlMonetizada: 'https://www.sony.com.mx/electronics/headband-headphones/wh-1000xm5'
+        }]
+    } }));
+    await page.goto('/');
+    const input = page.getByRole('combobox', { name: '¿Qué producto buscas?' });
+    await input.fill('audifons sony xm5');
+    await page.locator('#search-button').click();
+    const interpretedQuery = page.getByRole('button', { name: 'Editar búsqueda interpretada: Audífonos Sony WH-1000XM5' });
+    await expect(interpretedQuery).toBeVisible();
+    await interpretedQuery.click();
+    await expect(input).toHaveValue('Audífonos Sony WH-1000XM5');
+    await expect(input).toBeFocused();
 });
 
 test('keyboard skip link reaches main content; filters open', async ({ page }) => {
@@ -61,7 +153,7 @@ test('keyboard skip link reaches main content; filters open', async ({ page }) =
 
 test('offer cards disclose unknown cost, availability and affiliate commission',async({page})=>{
  await page.route('**/api/buscar',route=>route.fulfill({json:{tipo_respuesta:'resultados',region:{country:'MX',currency:'MXN'},top_5_baratos:[{titulo:'iPhone 15 128GB',tienda:'Amazon',precio:10000,urlOriginal:'https://amazon.com.mx/dp/TEST',urlMonetizada:'https://amazon.com.mx/dp/TEST',availabilityEvidence:{state:'unknown',source:null,observedAt:null},totalCost:null,affiliateDisclosure:'Algunos enlaces pueden generar una comisión para Lumu. La comisión no determina el orden.'}]}}));
- await page.goto('/');await page.getByRole('textbox',{name:'¿Qué producto buscas?'}).fill('iPhone 15 128GB');await page.locator('#search-button').click();
+ await page.goto('/');await page.getByRole('combobox',{name:'¿Qué producto buscas?'}).fill('iPhone 15 128GB');await page.locator('#search-button').click();
  await expect(page.getByText('Disponibilidad sin confirmar.',{exact:true}).first()).toBeVisible({timeout:15000});
  await expect(page.getByText('Envío y cargos: total sin confirmar.',{exact:true}).first()).toBeVisible();
  await expect(page.getByText('Algunos enlaces pueden generar una comisión para Lumu. La comisión no determina el orden.',{exact:true}).first()).toBeVisible();
@@ -69,7 +161,7 @@ test('offer cards disclose unknown cost, availability and affiliate commission',
 });
 test('direct merchant reference survives missing price without inventing a bargain',async({page})=>{
  await page.route('**/api/buscar',route=>route.fulfill({json:{tipo_respuesta:'resultados',region:{country:'MX',currency:'MXN'},top_5_baratos:[{titulo:'iPhone 15 128GB',tienda:'Telcel',precio:null,isMerchantReference:true,urlOriginal:'https://www.telcel.com/tienda/producto/telefonos-y-smartphones/apple-iphone-15-black-128gb/70022695',availabilityEvidence:{state:'unknown'},totalCost:null}]}}));
- await page.goto('/');await page.getByRole('textbox',{name:'¿Qué producto buscas?'}).fill('iPhone 15 128GB');await page.locator('#search-button').click();
+ await page.goto('/');await page.getByRole('combobox',{name:'¿Qué producto buscas?'}).fill('iPhone 15 128GB');await page.locator('#search-button').click();
  await expect(page.getByText('Página del producto — confirma el precio en la tienda',{exact:true}).first()).toBeVisible({timeout:15000});
  await expect(page.getByText('Precio no disponible',{exact:true}).first()).toBeVisible();
  await expect(page.locator('#best-option-summary')).toBeHidden();
