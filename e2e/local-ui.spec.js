@@ -224,11 +224,36 @@ test('Google Shopping offers show store and price, and say where the button goes
     const open = card.locator('.btn-open-offer');
     await expect(open).toContainText('Ver en Google Shopping');
     await expect(open).toHaveAttribute('data-target-url', listing(1));
-    // Alerts and history cannot follow a Google listing, so they are not offered.
+    // Without a daily check and saved prices, alerts and history are not offered.
     await expect(card.locator('.btn-quick-alert, .btn-view-history, script[type="application/ld+json"]')).toHaveCount(0);
     const direct = page.locator('.product-card').nth(2);
     await expect(direct.locator('.btn-open-offer')).toContainText('Ver Oferta');
     await expect(direct.locator('.btn-quick-alert')).toHaveCount(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     if (process.env.UI_SCREENSHOT_DIR) await card.screenshot({ path: `${process.env.UI_SCREENSHOT_DIR}/oferta-${test.info().project.name}.png` });
+});
+
+test('a tracked Google offer shows its alert button and real price history', async ({ page }) => {
+    const url = 'https://www.google.com/search?ibp=oshop&q=sony&prds=catalogid:616451758542646188,gpcid:1&gl=mx';
+    await page.route('**/api/buscar', route => route.fulfill({ json: {
+        tipo_respuesta: 'resultados', region: { country: 'MX', currency: 'MXN' }, intencion_detectada: { busqueda: 'sony wh-1000xm5' },
+        top_5_baratos: [{ titulo: 'Sony WH-1000XM5', tienda: 'Office Depot', precio: 5099, currency: 'MXN', countryCode: 'MX', _modelMatchScore: 0.95,
+            resultSource: 'shopping_api', isGoogleListing: true, canTrackPrice: true, priceConfidence: 0.58, urlOriginal: url, urlMonetizada: url,
+            priceTrend: { direction: 'down', percent: 15, history: [{ date: '2026-12-26', price: 5999 }, { date: '2026-12-25', price: 6199 }] } }]
+    } }));
+    await page.goto('/');
+    await page.getByRole('combobox', { name: '¿Qué producto buscas?' }).fill('sony wh-1000xm5');
+    await page.locator('#search-button').click();
+    const card = page.locator('.product-card').first();
+    await expect(card.locator('.btn-quick-alert')).toHaveCount(1);
+    await expect(card.locator('.btn-quick-alert')).toHaveAttribute('data-alert-url', url);
+    await card.locator('.btn-view-history').click();
+    await expect(page.locator('#history-modal-title')).toContainText('Sony WH-1000XM5');
+    await expect(page.locator('#history-list')).toContainText('6,199');
+    await expect(page.locator('#history-list')).toContainText('2026-12-25');
+    if (process.env.UI_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.UI_SCREENSHOT_DIR}/historial-${test.info().project.name}.png` });
+    await page.locator('#close-history-modal').click();
+    await page.evaluate(() => window.openHistoryModal());
+    await expect(page.locator('#history-modal-title')).toHaveText('Mis Búsquedas');
+    await expect(page.locator('#history-list')).not.toContainText('6,199');
 });

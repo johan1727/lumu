@@ -27,6 +27,17 @@ function isGoogleListingUrl(value) {
         && ((url.pathname === '/search' && url.searchParams.get('ibp') === 'oshop')
             || /^\/shopping\/product\/\d+/.test(url.pathname)));
 }
+// Google gives each product a stable catalog number. That number plus the store
+// identifies one offer across searches; the full listing URL changes every time.
+function googleListingKey(value, store = '') {
+    if (!isGoogleListingUrl(value)) return '';
+    const url = parseHttp(value);
+    const saved = url.pathname.match(/^\/shopping\/product\/(\d+)/)?.[1];
+    if (saved && url.hash.length > 1 && !store) return `https://www.google.com/shopping/product/${saved}${url.hash.toLowerCase()}`;
+    const id = saved || String(url.searchParams.get('prds') || '').match(/(?:^|,)catalogid:(\d+)/)?.[1];
+    const slug = String(store || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    return id && slug ? `https://www.google.com/shopping/product/${id}#${slug}` : '';
+}
 function resolveDirectProductUrl(originalUrl) {
     let url = parseHttp(originalUrl);
     if (!url) return '';
@@ -62,4 +73,4 @@ function generateAffiliateLink(originalUrl) {
     // attribution. Import provider-issued links once the account/feed is approved.
     return resolved;
 }
-module.exports = { isGoogleListingUrl, resolveDirectProductUrl, generateAffiliateLink };
+module.exports = { isGoogleListingUrl, googleListingKey, resolveDirectProductUrl, generateAffiliateLink };

@@ -1,6 +1,8 @@
 const supabase = require('../config/supabase');
 const profileCache = require('../utils/profileCache');
 const regionConfigService = require('../services/regionConfigService');
+const alertPriceChecks = require('../services/alertPriceChecks');
+const { isGoogleListingUrl, googleListingKey } = require('../utils/affiliateManager');
 
 const MAX_ALERTS_FREE = 3;
 const MAX_ALERTS_VIP = 50;
@@ -53,6 +55,10 @@ exports.createAlert = async (req, res) => {
     }
     if (!product_url || !/^https:\/\//i.test(String(product_url))) {
         return res.status(400).json({ error: 'La alerta necesita el enlace exacto del producto.' });
+    }
+    // Never promise to watch a Google listing that the daily check cannot follow.
+    if (isGoogleListingUrl(product_url) && !(alertPriceChecks.isEnabled() && googleListingKey(product_url, store_name))) {
+        return res.status(400).json({ error: 'Por ahora no podemos vigilar esta oferta. Usa el enlace directo de la tienda.' });
     }
 
     try {

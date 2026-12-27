@@ -1,7 +1,7 @@
 const supabase = require('../config/supabase');
 const Redis = require('ioredis');
 const { parseShoppingPrice } = require('./priceParser');
-const { isGoogleListingUrl } = require('../utils/affiliateManager');
+const { isGoogleListingUrl, googleListingKey } = require('../utils/affiliateManager');
 const { getSupportedCountries } = require('./regionConfigService');
 
 // --- Configuración Redis Opcional ---
@@ -113,11 +113,11 @@ const generateCanonicalCacheKey = (canonicalKey, radius, lat, lng, countryCode =
     return key;
 };
 
-const normalizeProductUrl = (url) => {
+const normalizeProductUrl = (url, store = '') => {
     if (!url) return '';
     try {
-        // Every Google Shopping offer shares one path; it cannot identify a product.
-        if (isGoogleListingUrl(url)) return '';
+        // Every Google Shopping offer shares one path, so it needs its own key.
+        if (isGoogleListingUrl(url)) return googleListingKey(url, store);
         const parsed = new URL(String(url));
         return `${parsed.origin}${parsed.pathname}`.toLowerCase();
     } catch {
@@ -374,7 +374,9 @@ exports.savePriceSnapshot = async (query, radius, lat, lng, products = [], count
         const { error } = await supabase.from('price_history').insert(snapshotRows);
         if (error) {
             console.error('Error guardando snapshot de precios:', error.message);
+            return 0;
         }
+        return snapshotRows.length;
     } catch (err) {
         console.error('Excepción guardando snapshot de precios:', err.message);
     }
@@ -382,16 +384,19 @@ exports.savePriceSnapshot = async (query, radius, lat, lng, products = [], count
 
 function buildPriceSnapshotRows(products = [], queryKey, countryCode = 'MX') {
     if (!Array.isArray(products)) return [];
-    return products.map(product => {
+    const rows = products.map(product => {
         const price = parseShoppingPrice(product.precio ?? product.price);
         const url = product.urlOriginal || product.urlMonetizada;
         const currency = String(product.currency || product.currencyCode || product.moneda || '').trim().toUpperCase();
         const marketCountry = String(product.countryCode || countryCode || '').trim().toUpperCase();
         const confidence = Number(product.priceConfidence);
-        const normalizedUrl = normalizeProductUrl(url);
+        const normalizedUrl = normalizeProductUrl(url, product.tienda);
+        // Google states store, price and currency together, so a listing is a valid
+        // observation of itself even though it is not a merchant-page check.
+        const listing = product.isGoogleListing === true && product.priceSource === 'shopping_api' && isListingKey(normalizedUrl);
         if (!normalizedUrl || !Number.isFinite(price) || price <= 0 || !/^[A-Z]{3}$/.test(currency)
             || !getSupportedCountries().includes(marketCountry) || product.priceNeedsVerification
-            || product.isPotentiallyUnavailable || !Number.isFinite(confidence) || confidence < 0.65) return null;
+            || product.isPotentiallyUnavailable || !Number.isFinite(confidence) || (confidence < 0.65 && !listing)) return null;
         return {
             query_key: queryKey,
             normalized_url: normalizedUrl,
@@ -403,23 +408,29 @@ function buildPriceSnapshotRows(products = [], queryKey, countryCode = 'MX') {
             price_source: String(product.priceSource || product.priceEvidenceSource || product.resultSource || '').slice(0, 80) || null,
             price_confidence: Number.isFinite(confidence) ? Math.max(0, Math.min(1, confidence)) : null
         };
-    }).filter(Boolean).slice(0, 30);
+    }).filter(Boolean);
+    // One store can list the same product several times: keep its lowest price.
+    const lowest = new Map();
+    for (const row of rows) {
+        const key = `${row.normalized_url}|${row.currency}`;
+        if (!lowest.has(key) || row.price < lowest.get(key).price) lowest.set(key, row);
+    }
+    return [...lowest.values()].slice(0, 30);
 }
 
 /**
  * Crea un mapa de tendencias por URL normalizada
  */
-exports.getPriceHistoryMap = async (query, radius, lat, lng, products = [], countryCode = 'MX') => {
+const getPriceHistoryMap = async (products = [], countryCode = 'MX') => {
     if (!supabase || !Array.isArray(products) || products.length === 0) return {};
 
-    const queryKey = generateCacheKey(query, radius, lat, lng, countryCode);
     const marketProducts = products.filter(product => {
         const currency = String(product.currency || product.currencyCode || product.moneda || '').trim().toUpperCase();
         const marketCountry = String(product.countryCode || countryCode || '').trim().toUpperCase();
         return /^[A-Z]{3}$/.test(currency) && getSupportedCountries().includes(marketCountry);
     });
     const normalizedUrls = marketProducts
-        .map(product => normalizeProductUrl(product.urlOriginal || product.urlMonetizada))
+        .map(product => normalizeProductUrl(product.urlOriginal || product.urlMonetizada, product.tienda))
         .filter(Boolean);
 
     if (normalizedUrls.length === 0) return {};
@@ -428,7 +439,6 @@ exports.getPriceHistoryMap = async (query, radius, lat, lng, products = [], coun
         const { data, error } = await supabase
             .from('price_history')
             .select('normalized_url, price, created_at, country_code, currency')
-            .eq('query_key', queryKey)
             .in('normalized_url', [...new Set(normalizedUrls)])
             .gte('created_at', new Date(Date.now() - (30 * 24 * 60 * 60 * 1000)).toISOString())
             .order('created_at', { ascending: false })
@@ -446,7 +456,7 @@ exports.getPriceHistoryMap = async (query, radius, lat, lng, products = [], coun
 function buildPriceHistoryMap(data = [], products = [], countryCode = 'MX') {
     const marketByUrl = new Map();
     for (const product of products) {
-        const url = normalizeProductUrl(product.urlOriginal || product.urlMonetizada);
+        const url = normalizeProductUrl(product.urlOriginal || product.urlMonetizada, product.tienda);
         const currency = String(product.currency || product.currencyCode || product.moneda || '').trim().toUpperCase();
         const country = String(product.countryCode || countryCode || '').trim().toUpperCase();
         if (url && /^[A-Z]{3}$/.test(currency) && getSupportedCountries().includes(country)) {
@@ -466,6 +476,35 @@ function buildPriceHistoryMap(data = [], products = [], countryCode = 'MX') {
     return historyMap;
 }
 
+// Attaches earlier days' prices to each offer. History is a bonus: a slow or
+// failing database must never delay or break the search itself.
+exports.attachPriceTrends = async (products = [], countryCode = 'MX', { timeoutMs = 1500, load = getPriceHistoryMap } = {}) => {
+    if (!Array.isArray(products) || products.length === 0) return products;
+    let timer;
+    const timeout = new Promise(resolve => { timer = setTimeout(() => resolve({}), timeoutMs); });
+    let historyMap = {};
+    try { historyMap = await Promise.race([load(products, countryCode), timeout]) || {}; } catch { /* no history */ } finally { clearTimeout(timer); }
+    const today = new Date().toISOString().slice(0, 10);
+    return products.map(product => {
+        const { priceTrend: _stale, ...clean } = product;
+        const byDay = new Map();
+        for (const row of historyMap[normalizeProductUrl(product.urlOriginal || product.urlMonetizada, product.tienda)] || []) {
+            const day = String(row.created_at || '').slice(0, 10), price = Number(row.price);
+            if (day && day < today && price > 0 && (!byDay.has(day) || price < byDay.get(day))) byDay.set(day, price);
+        }
+        const current = Number(product.precio ?? product.price);
+        if (byDay.size === 0 || !(current > 0)) return clean;
+        const history = [...byDay].sort((a, b) => b[0].localeCompare(a[0])).map(([date, price]) => ({ date, price }));
+        const change = current - history[0].price;
+        return { ...clean, priceTrend: {
+            direction: Math.abs(change) < 1 ? 'same' : change < 0 ? 'down' : 'up',
+            percent: Number(Math.abs(change / history[0].price * 100).toFixed(1)), history } };
+    });
+};
+
+const isListingKey = key => /^https:\/\/www\.google\.com\/shopping\/product\/\d+#./.test(String(key || ''));
+exports.isListingKey = isListingKey;
+exports.getPriceHistoryMap = getPriceHistoryMap;
 exports.normalizeProductUrl = normalizeProductUrl;
 exports.buildPriceSnapshotRows = buildPriceSnapshotRows;
 exports.buildPriceHistoryMap = buildPriceHistoryMap;

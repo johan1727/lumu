@@ -3237,7 +3237,17 @@ window.renderMiniFavorites = async () => {
 // quickSearch defined later in initApp with full executeSearch logic
 
 // --- RECONSTRUCTED MODAL FUNCTIONS ---
+// The same window shows saved searches or one product's prices.
 function openHistoryModal() {
+    for (const id of ['history-modal-title', 'history-modal-copy']) {
+        const el = document.getElementById(id);
+        if (el?.dataset.searchesText) { el.textContent = el.dataset.searchesText; delete el.dataset.searchesText; }
+    }
+    showHistoryModal();
+    if (historyModal && typeof loadSearchHistory === 'function') loadSearchHistory();
+}
+
+function showHistoryModal() {
     if (!historyModal) return;
     historyModal.classList.remove('invisible', 'opacity-0');
     const panel = historyModal.querySelector('.glass-panel');
@@ -3245,7 +3255,6 @@ function openHistoryModal() {
         panel.classList.remove('scale-95');
         panel.classList.add('scale-100');
     }
-    if (typeof loadSearchHistory === 'function') loadSearchHistory();
 }
 
 function closeHistoryModal() {
@@ -3263,6 +3272,7 @@ function openProductHistoryModal(product = {}) {
 
     const titleEl = document.getElementById('history-modal-title');
     const copyEl = document.getElementById('history-modal-copy');
+    for (const el of [titleEl, copyEl]) if (el && !el.dataset.searchesText) el.dataset.searchesText = el.textContent;
     const safeTitle = sanitize(product.titulo || (currentRegion === 'US' ? 'Product history' : 'Historial del producto'));
     const priceTrend = product.priceTrend || {};
     const history = Array.isArray(priceTrend.history) ? [...priceTrend.history].reverse() : [];
@@ -3284,7 +3294,7 @@ function openProductHistoryModal(product = {}) {
                 : 'Todavía no tenemos suficientes precios rastreados para este producto.';
         }
         historyList.innerHTML = `<div class="bg-white rounded-2xl border border-slate-200 p-5 text-sm font-medium text-slate-500">${currentRegion === 'US' ? 'No tracked price history for this product yet.' : 'Aún no hay historial de precio rastreado para este producto.'}</div>`;
-        openHistoryModal();
+        showHistoryModal();
         return;
     }
 
@@ -3335,7 +3345,7 @@ function openProductHistoryModal(product = {}) {
         </div>
     `;
 
-    openHistoryModal();
+    showHistoryModal();
 }
 
 function getBestOptionProduct(products = []) {
@@ -7517,7 +7527,7 @@ async function initApp() {
                             <!-- Acciones secundarias en botones Outline abajo -->
                             ${(!isLocal && precioNumerico > 0 && /^[A-Z]{3}$/.test(String(product.currency || product.currencyCode || ''))) ? `
                             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full mt-1">
-                                ${product.isGoogleListing ? '' : `<button class="btn-quick-alert flex-1 min-h-[42px] py-2 flex justify-center items-center gap-1.5 bg-white text-slate-600 hover:text-amber-600 hover:bg-amber-50 rounded-xl border border-slate-200 hover:border-amber-300 transition-all text-xs font-bold shadow-sm" title="${isUS ? 'Price alert' : 'Alerta de precio'}"
+                                ${product.isGoogleListing && !product.canTrackPrice ? '' : `<button class="btn-quick-alert flex-1 min-h-[42px] py-2 flex justify-center items-center gap-1.5 bg-white text-slate-600 hover:text-amber-600 hover:bg-amber-50 rounded-xl border border-slate-200 hover:border-amber-300 transition-all text-xs font-bold shadow-sm" title="${isUS ? 'Price alert' : 'Alerta de precio'}"
                                         data-alert-name="${sanitize(product.titulo)}"
                                         data-alert-price="${precioNumerico}"
                                         data-alert-currency="${sanitize(product.currency || product.currencyCode)}"
@@ -7533,7 +7543,7 @@ async function initApp() {
                                     <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
                                     <span>${isUS ? 'Margin' : 'Margen'}</span>
                                 </button>
-                                ${product.isGoogleListing ? '' : `<button class="btn-view-history col-span-1 flex-1 min-h-[42px] py-2 flex justify-center items-center gap-1.5 ${hasPriceHistory ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border-emerald-200' : 'bg-slate-50 text-slate-500 border-slate-200'} rounded-xl border transition-all text-xs font-bold shadow-sm" title="${isUS ? 'Price history' : 'Historial de precio'}">
+                                ${product.isGoogleListing && !hasPriceHistory ? '' : `<button class="btn-view-history col-span-1 flex-1 min-h-[42px] py-2 flex justify-center items-center gap-1.5 ${hasPriceHistory ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border-emerald-200' : 'bg-slate-50 text-slate-500 border-slate-200'} rounded-xl border transition-all text-xs font-bold shadow-sm" title="${isUS ? 'Price history' : 'Historial de precio'}">
                                     <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M3 3v18h18M7 14l3-3 3 2 4-5"></path></svg>
                                     <span>${hasPriceHistory ? (isUS ? 'Price history' : 'Precio histórico') : (isUS ? 'Tracking price...' : 'Rastreando precio...')}</span>
                                 </button>`}

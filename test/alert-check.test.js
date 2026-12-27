@@ -14,7 +14,7 @@ function response() {
     return res;
 }
 
-function makeDb({ historyCurrency = 'USD', historyCountry = 'US', historySource = 'direct_scraper', historyConfidence = 0.9, alertCurrency = 'USD', alertCountry = 'US' } = {}) {
+function makeDb({ historyCurrency = 'USD', historyCountry = 'US', historySource = 'direct_scraper', historyConfidence = 0.9, alertCurrency = 'USD', alertCountry = 'US', historyPrice = 10 } = {}) {
     const alert = { id: 'alert-1', user_id: 'user-1', product_name: 'Game', target_price: 20, target_currency: alertCurrency, country_code: alertCountry, product_url: 'https://example.com/product?ref=affiliate', store_name: 'Store', triggered: false };
     const updates = [];
     const historyFilters = [];
@@ -29,11 +29,11 @@ function makeDb({ historyCurrency = 'USD', historyCountry = 'US', historySource 
             query.ilike = () => query;
             query.gte = () => query;
             query.gt = () => query;
-            query.order = () => query;
+            query.order = (...args) => { if (table === 'price_history') db.historyOrder = args; return query; };
             query.then = (resolve, reject) => Promise.resolve().then(() => {
                 if (query.table === 'price_alerts' && query.action === 'select') return { data: alert.triggered ? [] : [{ ...alert }], error: null };
                 if (query.table === 'profiles') return { data: [{ id: 'user-1', telegram_chat_id: 'chat-1' }], error: null };
-                if (query.table === 'price_history') { historyFilters.push(...query.filters); return { data: [{ product_title: 'Game', price: 10, store_name: 'Store', normalized_url: 'https://example.com/product', currency: historyCurrency, country_code: historyCountry, price_source: historySource, price_confidence: historyConfidence }], error: null }; }
+                if (query.table === 'price_history') { historyFilters.push(...query.filters); return { data: [{ product_title: 'Game', price: historyPrice, store_name: 'Store', normalized_url: 'https://example.com/product', currency: historyCurrency, country_code: historyCountry, price_source: historySource, price_confidence: historyConfidence }], error: null }; }
                 if (query.table === 'price_alerts' && query.action === 'update') {
                     updates.push({ ...query.values });
                     const matches = query.filters.every(([key, value]) => alert[key] === value);
@@ -134,4 +134,21 @@ test('legacy alerts without saved market are held without guessing', async () =>
     assert.equal(db.alert.triggered, false);
     assert.equal(sends, 0);
     assert.equal(db.historyFilters.length, 0);
+});
+
+test('a Google listing alert uses its store key, latest price and original link', async () => {
+    const url = 'https://www.google.com/search?ibp=oshop&q=x&prds=catalogid:616,gpcid:2&gl=us';
+    for (const [price, notified] of [[10, 1], [25, 0]]) {
+        const db = makeDb({ historySource: 'shopping_api', historyConfidence: 0.58, historyPrice: price });
+        db.alert.product_url = url;
+        let message = null;
+        const controller = loadController(db, async (_chat, data) => { message = data; return true; });
+        const res = response();
+        await controller.checkAlerts({ headers: {} }, res);
+        assert.equal(res.body.notified, notified);
+        assert.equal(db.alert.triggered, notified === 1);
+        assert.ok(db.historyFilters.some(([k, value]) => k === 'normalized_url' && value === 'https://www.google.com/shopping/product/616#store'));
+        assert.deepEqual(JSON.parse(JSON.stringify(db.historyOrder)), ['created_at', { ascending: false }]);
+        if (notified) assert.equal(message.product_url, url);
+    }
 });
