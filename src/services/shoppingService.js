@@ -15,8 +15,13 @@ const SERPER_TIMEOUT = 12000;
 const SERPER_MAX_RETRIES = 1;
 const LOCAL_FAST_TIMEOUT = 4000;
 
+// "Ahorro $4,000" is what the shopper saves, never what the product costs.
+function withoutSavings(text) {
+    return String(text || '').replace(/\b(?:ahorr(?:o|a|as|e|ar[aá]s)|(?:you )?save|savings?)\b(?:\s+(?:de|of|hasta|up to))?\s*:?\s*(?:mxn|usd|us)?\s*\$?\s*\d[\d.,]*(?:\s*(?:pesos|mxn|usd))?/gi, ' ');
+}
+
 function extractSnippetPrice(text) {
-    const source = String(text || '');
+    const source = withoutSavings(text);
     const lowered = source.toLowerCase();
     if (!source) return null;
     const match = source.match(/(?:\$|s\/\.?|s\/)\s*([\d.,]+)/i);
@@ -56,7 +61,7 @@ function extractSnippetPrice(text) {
 }
 
 function extractAllSnippetPrices(text) {
-    const source = String(text || '');
+    const source = withoutSavings(text);
     if (!source) return [];
     const matches = [...source.matchAll(/(?:\$|mxn|usd|s\/\.?|s\/)\s*([\d.,]+)/ig)];
     const parsed = matches
@@ -1742,3 +1747,5 @@ exports.searchGoogleShopping = async (query, radius, lat, lng, intentType, abort
     
     return sortedResults;
 };
+exports.resolvePriceMetadata = resolvePriceMetadata;
+exports.extractSnippetPrice = extractSnippetPrice;

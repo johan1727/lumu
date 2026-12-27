@@ -96,6 +96,9 @@ function compareOffers(a, b) {
     if (a.totalCost !== null && b.totalCost !== null && Number.isFinite(a.totalCost) && Number.isFinite(b.totalCost) && a.totalCostCurrency === b.totalCostCurrency) return a.totalCost - b.totalCost || String(a.title || a.titulo || '').localeCompare(String(b.title || b.titulo || ''));
     // Totals are unknown for both: listed prices still order offers in one currency.
     const listed = item => Number(item.precio ?? item.price);
+    // A price whose currency is unconfirmed never goes ahead of a confirmed one.
+    const known = item => /^[A-Z]{3}$/.test(item.currency || '') && listed(item) > 0 ? item.currency : '~unknown';
+    if (known(a) !== known(b)) return known(a) === '~unknown' ? 1 : known(b) === '~unknown' ? -1 : known(a).localeCompare(known(b));
     if (a.currency && a.currency === b.currency && listed(a) > 0 && listed(b) > 0 && listed(a) !== listed(b)) return listed(a) - listed(b);
     return String(a.title || a.titulo || '').localeCompare(String(b.title || b.titulo || ''));
 }

@@ -13,3 +13,8 @@ test('preserves provider-generated signed links and rejects unsafe redirects',()
  const nested='https://www.google.com/url?q='+encodeURIComponent(signed);assert.equal(resolve(nested),signed);
  assert.equal(link('https://shop.example/product','Mercado Libre'),'https://shop.example/product');
 });
+test('a sample affiliate tag is treated as missing',()=>{
+ const {execFileSync}=require('node:child_process');
+ const out=execFileSync(process.execPath,['-e',"process.stdout.write(require('./src/utils/affiliateManager').generateAffiliateLink('https://www.amazon.com.mx/dp/B012345678'))"],{cwd:require('node:path').join(__dirname,'..'),env:{...process.env,AMAZON_AFFILIATE_TAG_MX:'tu_tag_afiliado-20',AMAZON_AFFILIATE_TAG:''},encoding:'utf8'});
+ assert.equal(out,'https://www.amazon.com.mx/dp/B012345678');
+});
