@@ -1,5 +1,26 @@
 const {isGoogleListingUrl, resolveDirectProductUrl} = require('../utils/affiliateManager');
 const normalize = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+// Search engines cut long titles ("Sony Noise Cancelling WH- ..."); the store's own
+// product address usually still names the full brand and model.
+function matchText(result) {
+    const title = String(result.title || result.titulo || '');
+    if (!/\.\.\.|…/.test(title)) return title;
+    const url = result.urlOriginal || result.url || '';
+    if (!url || isGoogleListingUrl(url)) return title;
+    try { return `${title} ${decodeURIComponent(new URL(url).pathname).replace(/[^\p{L}\p{N}]+/gu, ' ')}`; } catch { return title; }
+}
+const BRAND_FAMILIES = [
+    ['apple','iphone','ipad','macbook','airpods','imac'], ['samsung','galaxy'], ['xiaomi','redmi','poco'], ['motorola','moto'],
+    ['playstation','ps5','ps4','sony'], ['xbox','microsoft'], ['google','pixel'], ['nintendo','switch'],
+    ['lg'], ['lenovo','thinkpad'], ['asus'], ['acer'], ['hp'], ['dell'], ['huawei'], ['dyson'], ['nikon'], ['canon'], ['bose'], ['jbl']
+];
+// True when the shopper named a brand and the offer never does.
+function lacksQueryBrand(text, query) {
+    const wanted = new Set(normalize(query).match(/[a-z0-9]+/g) || []);
+    const offered = new Set(normalize(text).match(/[a-z0-9]+/g) || []);
+    const families = BRAND_FAMILIES.filter(family => family.some(word => wanted.has(word)));
+    return families.length > 0 && !families.some(family => family.some(word => offered.has(word) || [...offered].some(token => word.length > 3 && token.startsWith(word))));
+}
 function availabilityOf(result) {
     const status = Number(result.productHttpStatus);
     if ([404,410].includes(status)) return 'removed';
@@ -46,8 +67,9 @@ function relevanceOf(result, query, conditionMode = 'all') {
     const ignored=new Set(['para','con','sin','por','los','las','una','uno','que','busco','quiero','comprar','precio','barato','mejor','menos','pesos','hasta','the','for','with','under','buy','best']);
     const words=q.match(/[a-z0-9]+/g)||[];
     const terms=words.filter(w=>w.length>2 && !ignored.has(w) && !/^\d+$/.test(w));
-    const titleWords=new Set(title.match(/[a-z0-9]+/g)||[]);
+    const text=matchText(result), titleWords=new Set(normalize(text).match(/[a-z0-9]+/g)||[]);
     const score=terms.length ? terms.filter(t=>titleWords.has(t)).length/terms.length : .5;
+    if (lacksQueryBrand(text,q)) return {score:score/2,reject:false,reason:null};
     return {score,reject:false,reason:null};
 }
 // A Shopping row is one observation: this store, at this price, on this Google page.
@@ -105,4 +127,4 @@ function compareOffers(a, b) {
 function rankOffers(results, query, options = {}) {
     return results.map(item => assessResult(item, query, options)).filter(item => !item.qualityRejected).sort(compareOffers);
 }
-module.exports={availabilityOf,hasFreshInStockEvidence,relevanceOf,assessResult,offerEvidence,compareOffers,rankOffers};
+module.exports={availabilityOf,hasFreshInStockEvidence,relevanceOf,assessResult,offerEvidence,compareOffers,rankOffers,matchText,lacksQueryBrand};

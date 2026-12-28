@@ -1,5 +1,5 @@
 const alertPriceChecks = require('../services/alertPriceChecks');
-const { availabilityOf, hasFreshInStockEvidence, assessResult, rankOffers } = require('../services/resultQuality');
+const { availabilityOf, hasFreshInStockEvidence, assessResult, rankOffers, matchText, lacksQueryBrand } = require('../services/resultQuality');
 const { sameMarket, canCompareOfferPrices } = require('../services/marketPricing');
 const { claimBonus } = require('../services/bonusService');
 const llmService = require('../services/llmService');
@@ -2574,7 +2574,10 @@ exports.searchProduct = async (req, res) => {
                 || resolvedOriginalUrl;
             const resolvedTitle = product.titulo || product.title || 'Sin título';
             const clonePenalty = computeClonePenalty(resolvedTitle, searchQuery);
-            const modelMatchScore = computeModelMatchScore(resolvedTitle, searchQuery);
+            const comparableText = matchText(product);
+            const matchScoreByText = computeModelMatchScore(comparableText, searchQuery);
+            // Same model number without the brand is usually a lookalike, never a strong match.
+            const modelMatchScore = lacksQueryBrand(comparableText, searchQuery) ? Math.min(0.5, matchScoreByText) : matchScoreByText;
             const storeTrust = storeTrustService.classifyStore({
                 title: resolvedTitle,
                 snippet: product.shippingText || product.snippet || '',
