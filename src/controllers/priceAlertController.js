@@ -37,6 +37,8 @@ exports.listAlerts = async (req, res) => {
 exports.createAlert = async (req, res) => {
     const userId = req.userId;
     if (!userId) return res.status(401).json({ error: 'Inicia sesión para crear alertas de precio.' });
+    // Without the daily check no alert can ever fire, so none is accepted.
+    if (!alertPriceChecks.isEnabled()) return res.status(503).json({ error: 'Las alertas de precio no están disponibles por ahora.' });
     if (!supabase) return res.status(503).json({ error: 'Base de datos no disponible.' });
 
     const { product_name, target_price, product_url, store_name, target_currency, country_code } = req.body;
@@ -57,7 +59,7 @@ exports.createAlert = async (req, res) => {
         return res.status(400).json({ error: 'La alerta necesita el enlace exacto del producto.' });
     }
     // Never promise to watch a Google listing that the daily check cannot follow.
-    if (isGoogleListingUrl(product_url) && !(alertPriceChecks.isEnabled() && googleListingKey(product_url, store_name))) {
+    if (isGoogleListingUrl(product_url) && !googleListingKey(product_url, store_name)) {
         return res.status(400).json({ error: 'Por ahora no podemos vigilar esta oferta. Usa el enlace directo de la tienda.' });
     }
 

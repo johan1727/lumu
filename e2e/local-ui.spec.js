@@ -224,17 +224,19 @@ test('Google Shopping offers show store and price, and say where the button goes
     const open = card.locator('.btn-open-offer');
     await expect(open).toContainText('Ver en Google Shopping');
     await expect(open).toHaveAttribute('data-target-url', listing(1));
-    // Without a daily check and saved prices, alerts and history are not offered.
+    // Without the daily check no offer has an alert button, and the bell stays hidden.
     await expect(card.locator('.btn-quick-alert, .btn-view-history, script[type="application/ld+json"]')).toHaveCount(0);
     const direct = page.locator('.product-card').nth(2);
     await expect(direct.locator('.btn-open-offer')).toContainText('Ver Oferta');
-    await expect(direct.locator('.btn-quick-alert')).toHaveCount(1);
+    await expect(page.locator('.btn-quick-alert')).toHaveCount(0);
+    await expect(page.locator('#btn-price-alert')).toHaveClass(/(^| )hidden( |$)/);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     if (process.env.UI_SCREENSHOT_DIR) await card.screenshot({ path: `${process.env.UI_SCREENSHOT_DIR}/oferta-${test.info().project.name}.png` });
 });
 
 test('a tracked Google offer shows its alert button and real price history', async ({ page }) => {
     const url = 'https://www.google.com/search?ibp=oshop&q=sony&prds=catalogid:616451758542646188,gpcid:1&gl=mx';
+    await page.route('**/api/config', route => route.fulfill({ json: { detectedCountry: 'MX', supabaseUrl: '', supabaseAnonKey: '', priceAlertsEnabled: true } }));
     await page.route('**/api/buscar', route => route.fulfill({ json: {
         tipo_respuesta: 'resultados', region: { country: 'MX', currency: 'MXN' }, intencion_detectada: { busqueda: 'sony wh-1000xm5' },
         top_5_baratos: [{ titulo: 'Sony WH-1000XM5', tienda: 'Office Depot', precio: 5099, currency: 'MXN', countryCode: 'MX', _modelMatchScore: 0.95,
@@ -246,6 +248,8 @@ test('a tracked Google offer shows its alert button and real price history', asy
     await page.locator('#search-button').click();
     const card = page.locator('.product-card').first();
     await expect(card.locator('.btn-quick-alert')).toHaveCount(1);
+    // The bell sits in the desktop menu, so on phones only its own state can be checked.
+    await expect(page.locator('#btn-price-alert')).not.toHaveClass(/(^| )hidden( |$)/);
     await expect(card.locator('.btn-quick-alert')).toHaveAttribute('data-alert-url', url);
     await card.locator('.btn-view-history').click();
     await expect(page.locator('#history-modal-title')).toContainText('Sony WH-1000XM5');

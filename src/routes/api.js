@@ -10,6 +10,7 @@ const imageProxy = require('../controllers/imageProxy');
 const memoryController = require('../controllers/memoryController');
 const feedbackController = require('../controllers/feedbackController');
 const priceAlertController = require('../controllers/priceAlertController');
+const alertPriceChecks = require('../services/alertPriceChecks');
 const dropshipController = require('../controllers/dropshipController');
 const analyticsController = require('../controllers/analyticsController');
 const priceHistoryController = require('../controllers/priceHistoryController');
@@ -295,6 +296,7 @@ router.get('/config', (req, res, next) => {
         clarityProjectId: /^[a-z0-9]{6,16}$/i.test(process.env.CLARITY_PROJECT_ID || '') ? process.env.CLARITY_PROJECT_ID : '',
         vapidPublicKey: process.env.VAPID_PUBLIC_KEY || '',
         rewardedAdTagUrl: process.env.REWARDED_AD_TAG_URL || '',
+        priceAlertsEnabled: alertPriceChecks.isEnabled(),
         detectedCountry: detectedCountry,
         currency: regionConfig.currency,
         locale: regionConfig.locale,
