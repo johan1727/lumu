@@ -538,9 +538,8 @@ const REGION_UI_COPY = {
         pricing: {
             badge: 'Más valor por menos',
             titleHtml: 'VIP: 4× más búsquedas, sin anuncios',
-            copyHtml: 'Alertas de precio · Historial de precios · Cancela cuando quieras',
+            copyHtml: 'Historial de precios · Cancela cuando quieras',
             chipAds: 'Sin anuncios',
-            chipAlerts: 'Alertas de precio',
             chipCoupons: 'Historial de precios',
             button: 'Activar VIP →'
         },
@@ -603,12 +602,12 @@ const REGION_UI_COPY = {
         },
         auth: {
             title: 'Crea tu cuenta gratis',
-            copy: 'Desbloquea más búsquedas, favoritos, historial y alertas de precio.',
+            copy: 'Desbloquea más búsquedas, favoritos e historial.',
             bonus: '🎁 Bono de bienvenida: búsquedas extra incluidas',
             benefit1: 'Más búsquedas al registrarte',
             benefit2: 'Gana Lumu Coins con cada búsqueda',
             benefit3: 'Guarda favoritos e historial',
-            benefit4: 'Activa alertas de precio',
+            benefit4: 'Compara precios en varias tiendas',
             google: 'Continuar con Google',
             termsHtml: 'Al continuar, aceptas nuestros <a href="/terminos.html" class="underline hover:text-primary">Términos</a> y <a href="/privacidad.html" class="underline hover:text-primary">Privacidad</a>.'
         },
@@ -775,9 +774,8 @@ const REGION_UI_COPY = {
         pricing: {
             badge: 'More value for less',
             titleHtml: 'VIP: 4× more searches, ad-free',
-            copyHtml: 'Price alerts · Price history · Cancel anytime',
+            copyHtml: 'Price history · Cancel anytime',
             chipAds: 'No ads',
-            chipAlerts: 'Price alerts',
             chipCoupons: 'Price history',
             button: 'Activate VIP →'
         },
@@ -840,12 +838,12 @@ const REGION_UI_COPY = {
         },
         auth: {
             title: 'Create your free account',
-            copy: 'Unlock more searches, favorites, history, and price alerts.',
+            copy: 'Unlock more searches, favorites, and history.',
             bonus: '🎁 Welcome bonus: extra searches included',
             benefit1: 'More searches when you sign up',
             benefit2: 'Earn Lumu Coins with each search',
             benefit3: 'Save favorites and history',
-            benefit4: 'Enable price alerts',
+            benefit4: 'Compare prices across stores',
             google: 'Continue with Google',
             termsHtml: 'By continuing, you agree to our <a href="/terms.html" class="underline hover:text-primary">Terms</a> and <a href="/privacy.html" class="underline hover:text-primary">Privacy</a>.'
         },
@@ -2149,9 +2147,9 @@ function applyRegionalCopy() {
         pricingCopy.innerHTML = isEnglish
             ? (currentRegion === 'US' && vipMonthly === 'See plans'
                 ? 'Compare products for free. US subscription pricing will appear here when available.'
-                : `From <strong class="text-emerald-600">${vipMonthly}/month</strong> — no ads, price alerts, and tools to find the best deals faster.`)
+                : `From <strong class="text-emerald-600">${vipMonthly}/month</strong> — no ads, and tools to find the best deals faster.`)
             : vipMonthly === 'Ver planes' ? 'Compara gratis. Con VIP tienes más búsquedas, sin anuncios.'
-            : `Desde <strong class="text-emerald-600">${vipMonthly}/mes</strong> — sin anuncios, con alertas de precio y herramientas para encontrar más rápido las mejores ofertas.`;
+            : `Desde <strong class="text-emerald-600">${vipMonthly}/mes</strong> — sin anuncios y con herramientas para encontrar más rápido las mejores ofertas.`;
     }
     if (currentRegion === 'US') {
         const labels = getVipPriceLabels();
@@ -2160,7 +2158,7 @@ function applyRegionalCopy() {
             setTextById('pricing-copy', 'View plans and billing details for the US market.');
         } else {
             setHTMLById('pricing-title', `VIP for <span class="text-emerald-600">${labels.monthly}/month</span> — 4× more searches, ad-free`);
-            setTextById('pricing-copy', `Price alerts · Price history · Cancel anytime · Annual: ${labels.annual}/year`);
+            setTextById('pricing-copy', `Price history · Cancel anytime · Annual: ${labels.annual}/year`);
         }
         setTextById('pricing-button-label', 'View plans →');
     }
@@ -2359,7 +2357,6 @@ function applyRegionalCopy() {
 
     setTextById('pricing-badge', ui.pricing.badge);
     setTextById('pricing-chip-ads', ui.pricing.chipAds);
-    setTextById('pricing-chip-alerts', ui.pricing.chipAlerts);
     setTextById('pricing-chip-coupons', ui.pricing.chipCoupons);
     setTextById('pricing-button-label', ui.pricing.button);
 
@@ -2374,14 +2371,14 @@ function applyRegionalCopy() {
     } else if (vipLabels.monthly === 'Ver planes') {
         // Stripe did not answer: describe the plan without inventing a price.
         setTextById('pricing-title', isEnglishPricing ? 'VIP: 4× more searches, ad-free' : 'VIP: 4× más búsquedas, sin anuncios');
-        setTextById('pricing-copy', isEnglishPricing ? 'Price alerts · Price history · Cancel anytime' : 'Alertas de precio · Historial de precios · Cancela cuando quieras');
+        setTextById('pricing-copy', isEnglishPricing ? 'Price history · Cancel anytime' : 'Historial de precios · Cancela cuando quieras');
     } else {
         setHTMLById('pricing-title', isEnglishPricing
             ? `VIP for <span class="text-emerald-600">${vipLabels.monthly}/month</span> — 4× more searches, ad-free`
             : `VIP por <span class="text-emerald-600">${vipLabels.monthly}/mes</span> — 4× más búsquedas, sin anuncios`);
         setHTMLById('pricing-copy', isEnglishPricing
-            ? `Price alerts · Price history · Cancel anytime · Or save with annual (${vipLabels.annual}/yr)`
-            : `Alertas de precio · Historial de precios · Cancela cuando quieras · O ahorra pagando anual (${vipLabels.annual}/año)`);
+            ? `Price history · Cancel anytime · Or save with annual (${vipLabels.annual}/yr)`
+            : `Historial de precios · Cancela cuando quieras · O ahorra pagando anual (${vipLabels.annual}/año)`);
     }
 
     setTextById('footer-brand-tagline', config.footer.tagline);
@@ -3477,8 +3474,10 @@ async function initApp() {
                 // Store config globally for push notifications and ad tags
                 window.__LUMU_CONFIG = {
                     vapidPublicKey: config.vapidPublicKey || '',
-                    rewardedAdTagUrl: config.rewardedAdTagUrl || ''
+                    rewardedAdTagUrl: config.rewardedAdTagUrl || '',
+                    priceAlertsEnabled: config.priceAlertsEnabled === true
                 };
+                window.showPriceAlertsEntry?.();
                 // Upgrade actions use server-side country-specific prices.
                 const stripeBtn = document.getElementById('stripe-checkout-btn');
                 if (stripeBtn) {
@@ -5587,7 +5586,7 @@ async function initApp() {
                         if (isPaywall) {
                             const rewardAvailable = typeof hasRealRewardedAdConfigured === 'function' && hasRealRewardedAdConfigured();
                             const isES = currentRegion !== 'US';
-                            addChatBubble('ai', `🔒 **${getLocalizedText('Agotaste tus búsquedas gratuitas de hoy.', 'You used up your free searches for today.')}** ${getLocalizedText('Con VIP buscas sin límite, más profundo y con alertas automáticas de precio.', 'With VIP you search without limits, deeper and with automatic price alerts.')}`, [], false);
+                            addChatBubble('ai', `🔒 **${getLocalizedText('Agotaste tus búsquedas gratuitas de hoy.', 'You used up your free searches for today.')}** ${getLocalizedText('Con VIP tienes 40 búsquedas al mes y búsqueda profunda.', 'With VIP you get 40 searches a month and deep research.')}`, [], false);
                             const signupButton = !currentUser ? `
                                         <button id="paywall-signup-btn" class="w-full bg-slate-900 hover:bg-slate-800 text-white px-8 py-3.5 rounded-2xl font-bold transition-all">
                                             ${getLocalizedText('Crear cuenta gratis (2 búsquedas/día)', 'Create free account (2 searches/day)')}
@@ -5607,8 +5606,8 @@ async function initApp() {
                                             <div><p class="text-xs font-black text-slate-800">${getLocalizedText('Búsqueda profunda', 'Deep research')}</p><p class="text-[11px] text-slate-500">${getLocalizedText('Más tiendas y variantes', 'More stores & variants')}</p></div>
                                         </div>
                                         <div class="bg-white rounded-xl border border-amber-100 p-3 flex items-start gap-2">
-                                            <span class="text-lg">🔔</span>
-                                            <div><p class="text-xs font-black text-slate-800">${getLocalizedText('Alertas de precio', 'Price alerts')}</p><p class="text-[11px] text-slate-500">${getLocalizedText('Te avisamos si baja', 'We notify you on drops')}</p></div>
+                                            <span class="text-lg">🧹</span>
+                                            <div><p class="text-xs font-black text-slate-800">${getLocalizedText('Sin anuncios', 'No ads')}</p><p class="text-[11px] text-slate-500">${getLocalizedText('Resultados más limpios', 'Cleaner results')}</p></div>
                                         </div>
                                         <div class="bg-white rounded-xl border border-amber-100 p-3 flex items-start gap-2">
                                             <span class="text-lg">🏪</span>
@@ -5709,7 +5708,7 @@ async function initApp() {
                             vipNudge.innerHTML = `
                                 <div class="text-center md:text-left min-w-0">
                                     <p class="text-xs font-black text-amber-700 uppercase tracking-wide mb-1">⚡ ${getLocalizedText('Busca más profundo con VIP', 'Search deeper with VIP')}</p>
-                                    <p class="text-sm text-slate-700 font-medium">${getLocalizedText('Con VIP revisas más variantes, más tiendas y recibes alertas cuando baje el precio.', currentRegion === 'US' ? 'Compare products for free. View plans and availability.' : 'With VIP you check more variants, more stores and get price drop alerts.')}</p>
+                                    <p class="text-sm text-slate-700 font-medium">${getLocalizedText('Con VIP revisas más variantes y más tiendas.', currentRegion === 'US' ? 'Compare products for free. View plans and availability.' : 'With VIP you check more variants and more stores.')}</p>
                                 </div>
                                 <a href="${sanitize(vipUrl)}" class="flex-shrink-0 w-full md:w-auto bg-amber-500 hover:bg-amber-600 text-white px-5 py-2.5 rounded-2xl text-sm font-black transition-colors shadow-md shadow-amber-500/20 text-center">
                                     ${getLocalizedText('Ver VIP', 'See VIP')}
@@ -5728,7 +5727,7 @@ async function initApp() {
                             nudge.innerHTML = `
                                 <div class="text-center md:text-left">
                                     <h3 class="text-base font-black text-slate-900">${getLocalizedText('¿Te gustaron estos resultados?', 'Did you like these results?')}</h3>
-                                    <p class="text-sm text-slate-600 font-medium">${getLocalizedText('Crea tu cuenta gratis para guardar productos, recibir alertas y obtener búsquedas bonus de bienvenida.', 'Create your free account to save products, enable alerts, and get welcome bonus searches.')}</p>
+                                    <p class="text-sm text-slate-600 font-medium">${getLocalizedText('Crea tu cuenta gratis para guardar productos y obtener búsquedas bonus de bienvenida.', 'Create your free account to save products and get welcome bonus searches.')}</p>
                                 </div>
                                 <button class="signup-nudge-btn w-full md:w-auto bg-slate-900 hover:bg-slate-800 text-white px-6 py-3 rounded-2xl font-bold transition-colors">${getLocalizedText('Crear cuenta gratis', 'Create free account')}</button>
                             `;
@@ -7529,7 +7528,7 @@ async function initApp() {
                             <!-- Acciones secundarias en botones Outline abajo -->
                             ${(!isLocal && precioNumerico > 0 && /^[A-Z]{3}$/.test(String(product.currency || product.currencyCode || ''))) ? `
                             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full mt-1">
-                                ${product.canTrackPrice === false || (product.isGoogleListing && !product.canTrackPrice) ? '' : `<button class="btn-quick-alert flex-1 min-h-[42px] py-2 flex justify-center items-center gap-1.5 bg-white text-slate-600 hover:text-amber-600 hover:bg-amber-50 rounded-xl border border-slate-200 hover:border-amber-300 transition-all text-xs font-bold shadow-sm" title="${isUS ? 'Price alert' : 'Alerta de precio'}"
+                                ${!window.__LUMU_CONFIG?.priceAlertsEnabled || product.canTrackPrice === false || (product.isGoogleListing && !product.canTrackPrice) ? '' : `<button class="btn-quick-alert flex-1 min-h-[42px] py-2 flex justify-center items-center gap-1.5 bg-white text-slate-600 hover:text-amber-600 hover:bg-amber-50 rounded-xl border border-slate-200 hover:border-amber-300 transition-all text-xs font-bold shadow-sm" title="${isUS ? 'Price alert' : 'Alerta de precio'}"
                                         data-alert-name="${sanitize(product.titulo)}"
                                         data-alert-price="${precioNumerico}"
                                         data-alert-currency="${sanitize(product.currency || product.currencyCode)}"
@@ -8090,7 +8089,7 @@ window.subscribeToPush = async () => {
 // Auto-prompt for push after first search if logged in
 let _pushPrompted = false;
 window.maybeSuggestPush = () => {
-    if (_pushPrompted || !('PushManager' in window)) return;
+    if (!window.__LUMU_CONFIG?.priceAlertsEnabled || _pushPrompted || !('PushManager' in window)) return;
     if (Notification.permission === 'granted' || Notification.permission === 'denied') return;
     const user = window.currentUser;
     if (!user) return;
@@ -8476,16 +8475,18 @@ window.createQuickAlert = async (productName, currentPrice, productUrl, storeNam
     }
 };
 
-// La campana siempre visible: es la única puerta a alertas + conexión Telegram.
-// Antes se ocultaba sin alertas y la función era indescubrible.
-if (btnPriceAlert) btnPriceAlert.classList.remove('hidden');
-fetchServerAlerts();
+// La campana solo aparece si el servidor revisa precios cada día (ALERT_SHOPPING_CHECKS=on):
+// sin esa revisión ninguna alerta puede avisar, y no se ofrece.
 
 // Deep link: lumu.dev/#alertas (o #telegram) abre el modal de alertas directo.
 // Facilita compartir el flujo de conexión del bot sin explicar clics.
-if (/#(alertas|telegram)$/i.test(window.location.hash)) {
-    setTimeout(() => openPriceAlertModal(), 900);
-}
+window.showPriceAlertsEntry = () => {
+    if (!window.__LUMU_CONFIG?.priceAlertsEnabled) return;
+    btnPriceAlert?.classList.remove('hidden');
+    fetchServerAlerts();
+    if (/#(alertas|telegram)$/i.test(window.location.hash)) setTimeout(() => openPriceAlertModal(), 900);
+};
+window.showPriceAlertsEntry();
 
 // --- Social proof con datos reales ---
 // Sustituye el "1,200" estático por el conteo vivo de price_history (/api/stats,
@@ -9884,10 +9885,6 @@ window.startInteractiveTutorial = startInteractiveTutorial;
                         <div class="flex items-center justify-between p-4 bg-slate-50 rounded-2xl border border-slate-100">
                              <span class="text-slate-600 font-bold">Cupones aplicados</span>
                              <span class="text-emerald-600 font-black">${Math.floor(items.length * 0.4)}</span>
-                        </div>
-                        <div class="flex items-center justify-between p-4 bg-slate-50 rounded-2xl border border-slate-100">
-                             <span class="text-slate-600 font-bold">Alertas activas</span>
-                             <span class="text-blue-600 font-black">${safeParseLocal('lumu_alerts', []).length}</span>
                         </div>
                     </div>
                     

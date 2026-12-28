@@ -1228,7 +1228,7 @@ function generateCategoryHTML(slug, cat) {
         <section class="section">
             <h2>¿Por qué comparar precios de ${esc(cat.title.toLowerCase())} con Lumu?</h2>
             <p><strong>Lumu</strong> es un comparador de precios y ofertas con inteligencia artificial. En segundos comparamos precios en <strong>Amazon MX, MercadoLibre, Walmart, Coppel</strong> y más tiendas mexicanas para ayudarte a encontrar dónde comprar más barato.</p>
-            <p>No más abrir 10 pestañas. Solo escribe lo que buscas y Lumu te muestra mejores opciones, alertas de precio y resultados para ahorrar tiempo y dinero.</p>
+            <p>No más abrir 10 pestañas. Solo escribe lo que buscas y Lumu te muestra mejores opciones y resultados para ahorrar tiempo y dinero.</p>
             <div class="stores-grid">
                 <div class="store-badge">🛒 Amazon MX</div>
                 <div class="store-badge">🟡 MercadoLibre</div>

@@ -322,7 +322,7 @@
                 <span id="i18n-hero-title">Elige el plan que se adapta a tus compras</span>
             </h1>
             <p class="text-lg text-slate-500 font-medium max-w-xl mx-auto mb-3">
-                <span id="i18n-hero-subtitle">Empieza gratis. Paga solo si necesitas más búsquedas y alertas.</span>
+                <span id="i18n-hero-subtitle">Empieza gratis. Paga solo si necesitas más búsquedas.</span>
             </p>
             <!-- Trust cue -->
             <div class="flex flex-wrap items-center justify-center gap-4 mt-4 mb-2">
@@ -438,14 +438,6 @@
                                     d="M5 13l4 4L19 7" />
                             </svg>
                             <span class="i18n-vip-feat" data-i="3">Historial de precios + tendencias</span>
-                        </li>
-                        <li class="flex items-center gap-2 text-slate-700 font-medium">
-                            <svg class="feature-check w-5 h-5 text-emerald-500" fill="none" stroke="currentColor"
-                                viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5"
-                                    d="M5 13l4 4L19 7" />
-                            </svg>
-                            <span class="i18n-vip-feat" data-i="4">Hasta 50 alertas de precio</span>
                         </li>
                     </ul>
                     <button id="btn-pricing-vip"
@@ -879,7 +871,7 @@
             } else {
                 if (vipPrice) vipPrice.textContent = resolved.vip == null ? unavailableText(region) : formatPlanPrice(resolved.vip, pricing.locale, pricing.currency);
                 if (vipPeriod) vipPeriod.textContent = pricing.periodLabel;
-                if (vipCaption) vipCaption.textContent = monthlyCaption(resolved.vip, region === 'US' ? 'More searches and price alerts.' : pricing.vipCaption, region);
+                if (vipCaption) vipCaption.textContent = monthlyCaption(resolved.vip, region === 'US' ? 'More searches, no ads.' : pricing.vipCaption, region);
                 if (vipNote) vipNote.classList.add('hidden');
                 if (b2bPrice) b2bPrice.textContent = resolved.b2b == null ? unavailableText(region) : formatPlanPrice(resolved.b2b, pricing.locale, pricing.currency);
                 if (b2bPeriod) b2bPeriod.textContent = pricing.periodLabel;
@@ -963,7 +955,7 @@
             'i18n-hero-proof': '🔒 Secure checkout powered by Stripe', 'i18n-vip-cancel': 'Cancel anytime',
             'i18n-footer-copy': '\u00a9 2026 Lumu AI.', 'i18n-footer-terms': 'Terms', 'i18n-footer-privacy': 'Privacy', 'i18n-footer-about': 'About',
             freeFeats: ['10 searches a month, up to 2 a day', 'Multi-store comparison', 'Voice & image search', 'Saved favorites', 'Nearby stores'],
-            vipFeats: { 0: '40 searches a month (Free: 10)', 2: 'No ads', 3: 'Price history + trends', 4: 'Up to 50 price alerts' },
+            vipFeats: { 0: '40 searches a month (Free: 10)', 2: 'No ads', 3: 'Price history + trends' },
             b2bFeats: { 0: '200 searches a month', 1: 'Quote several products at once (CSV)', 2: 'Everything in VIP included' },
             faqQ: ['Can I cancel anytime?', 'What payment methods do you accept?', 'What if I run out of searches?', 'Are favorites free?'],
             faqA: [
